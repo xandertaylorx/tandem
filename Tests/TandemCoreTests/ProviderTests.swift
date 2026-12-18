@@ -36,7 +36,10 @@ final class ProviderTests: XCTestCase {
     for line in sys.stdin:
         m = json.loads(line); k = m.get("method"); p = m.get("params", {})
         if k == "initialize": out({"id": m["id"], "result": {}})
-        elif k == "thread/start": out({"id": m["id"], "result": {"thread": {"id": "T"}}})
+        elif k == "config/read": out({"id": m["id"], "result": {"config": {"mcp_servers": {"extra": {}}}}})
+        elif k == "thread/start":
+            assert p["config"]["mcp_servers.extra.enabled"] is False
+            out({"id": m["id"], "result": {"thread": {"id": "T"}}})
         elif k == "model/list": out({"id": m["id"], "result": {"data": [{"id": "m1", "isDefault": True, "inputModalities": ["text", "image"]}, {"id": "t", "inputModalities": ["text"]}]}})
         elif k == "turn/interrupt": out({"id": m["id"], "result": {}}); end(open_turn); open_turn = None
         elif k == "turn/start":

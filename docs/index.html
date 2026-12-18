@@ -51,6 +51,7 @@
         <button role="tab" id="t-do" aria-controls="scene" aria-selected="true">Does it</button>
         <button role="tab" id="t-show" aria-controls="scene" aria-selected="false" tabindex="-1">Shows you</button>
         <button role="tab" id="t-talk" aria-controls="scene" aria-selected="false" tabindex="-1">Listens</button>
+        <button role="tab" id="t-play" aria-controls="scene" aria-selected="false" tabindex="-1">Plays along</button>
       </div>
       <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-do">
         <div class="panel" id="panel" aria-hidden="true">
@@ -86,6 +87,14 @@
             <dl><dt>Brand identity</dt><dd>$3,200</dd><dt>Website design</dt><dd>$4,600</dd><dt>Photography</dt><dd>$1,150</dd><dt>Illustration</dt><dd>$900</dd><dt>Print setup</dt><dd>$340</dd><dt>Subtotal</dt><dd>$10,190</dd><dt>Tax</dt><dd>$1,019</dd></dl>
             <p class="total"><span id="total">Total $11,209</span></p>
           </div></div>
+        </div>
+
+        <div class="win" data-scene="play" aria-hidden="true" hidden>
+          <div class="title"><i></i><i></i><i></i><b>Photo Booth</b></div>
+          <div class="cam" id="cam">
+            <div class="player" id="player"><span class="face">🧑🏽</span><span class="fist" id="fist">✊🏽</span><b class="badge" id="badge">Sam</b></div>
+            <span class="score" id="score">Sam 1 · Tandem 1</span><span class="call" id="call"></span>
+          </div>
         </div>
 
         <svg class="ink" id="ink" aria-hidden="true"></svg>
@@ -132,6 +141,15 @@
       </div>
     </section>
 
+    <section id="live" class="sect">
+      <div class="head"><h2>It sees things move</h2><p>In games, video and drawing apps there are no buttons to read. There the model gets a short run of frames every turn, so it can tell what just happened and where things are heading.</p></div>
+      <div class="three top">
+        <div><h3>Drawings hold on</h3><p>A circle or name badge stays with a moving face, a game piece or a scrolling page, not with a spot on the glass.</p></div>
+        <div><h3>It waits for the moment</h3><p>“Tell me when the export finishes.” It watches the window in front and speaks up when it happens.</p></div>
+        <div><h3>It plays fair</h3><p>In rock paper scissors the app makes the pick at random, before the model sees your hand. The model can’t change it.</p></div>
+      </div>
+    </section>
+
     <section class="sect times" aria-labelledby="timing">
       <h2 id="timing">Fast enough to keep up</h2>
       <dl>
@@ -139,8 +157,10 @@
         <div><dt>“save”, with no model</dt><dd>54<small> ms</small></dd></div>
         <div><dt>“click 7”, with no model</dt><dd>458<small> ms</small></dd></div>
         <div><dt>“circle the Multiply button”, with a 4B model on Ollama</dt><dd>1.9<small> s</small></dd></div>
+        <div><dt>“where do I turn on dark mode?”, with Claude Haiku</dt><dd>2.0<small> s</small></dd></div>
+        <div><dt>One move in 2048, with Claude Haiku</dt><dd>2.5<small> s</small></dd></div>
       </dl>
-      <p class="fine">Single runs on an M1 Pro with 16 GB, in Calculator and TextEdit.</p>
+      <p class="fine">Single runs on an M1 Pro with 16 GB, except 2048, which is the rough average of one game.</p>
     </section>
 
     <section id="control" class="sect">
@@ -164,10 +184,10 @@ cd tandem
 open dist/Tandem.app</pre><button class="pill light" id="copy">Copy</button></div>
       <div class="three keys">
         <div><kbd>⌃ Space</kbd><p>Open or close Tandem</p></div>
-        <div><kbd>⌘ D</kbd><p>Talk instead of type</p></div>
+        <div><kbd>⌘ D</kbd><p>Talk. Hold it and let go to send, or tap to keep listening</p></div>
         <div><kbd>Esc Esc</kbd><p>Stop what it’s doing</p></div>
       </div>
-      <p class="fine">This is an early version. The Claude and ChatGPT connections pass tests against stand-ins but haven’t yet been through a full task, voice hasn’t been tried with a live microphone, and small local models are only good for single steps.</p>
+      <p class="fine">This is an early version. Claude subscriptions have been through real tasks, ChatGPT only a short one. Rock paper scissors has been played against a moving cartoon, not yet a real hand. Skydive streams video into its own model and reacts faster than Tandem can. Small local models are only good for single steps.</p>
     </section>
   </div>
 </main>

@@ -116,6 +116,8 @@ public enum CommandParser {
     public static func parse(_ raw: String) -> Command? {
         var line = raw.trimmingCharacters(in: .whitespaces)
         if line.isEmpty || line.hasPrefix("```") { return nil }
+        // Some models reach for tools they do not have. That is neither a command nor something to show.
+        if line.range(of: #"^</?(antml:)?(invoke|parameter|function|tool)[\w:-]*\b"#, options: .regularExpression) != nil { return nil }
         for bullet in ["- ", "* ", "> "] where line.hasPrefix(bullet) { line.removeFirst(2) }
         if line.hasPrefix("`"), line.hasSuffix("`"), line.count > 2 { line = String(line.dropFirst().dropLast()) }
 

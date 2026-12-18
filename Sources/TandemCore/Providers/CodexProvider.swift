@@ -35,7 +35,7 @@ public actor CodexProvider: ModelProvider {
         guard let path = ToolLocator.codex() else {
             throw ProviderError("Codex was not found. Install the ChatGPT app or the Codex CLI and sign in.")
         }
-        let p = try LineProcess(path: path, arguments: ["app-server"],
+        let p = try LineProcess(path: path, arguments: ["app-server"] + Self.unused.flatMap { ["-c", "features.\($0)=false"] },
                                 environment: ToolLocator.environment(removing: ["OPENAI_", "CODEX_"]))
         process = p
         reader = Task { [weak self] in
@@ -46,11 +46,25 @@ public actor CodexProvider: ModelProvider {
         p.send(["method": "initialized", "params": [:] as [String: Any]])
     }
 
+    /// Codex comes with tools of its own, and would rather use them than answer in Tandem's commands.
+    /// They are switched off for this process only; the user's Codex settings are not touched.
+    private static let unused = [
+        "apps", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "computer_use", "goals", "hooks",
+        "image_generation", "in_app_browser", "in_app_local_automation", "multi_agent", "plugins", "remote_plugin", "shell_tool",
+        "unified_exec", "sleep_tool", "tool_suggest", "view_image", "code_mode_host",
+    ]
+
     private func startThread() async throws {
+        var config: [String: Any] = ["web_search": "disabled"]
+        // Tool servers the user added to Codex are left out too.
+        if let r = try? await request("config/read", ["includeLayers": false], limit: 2),
+           let servers = (r["config"] as? [String: Any])?["mcp_servers"] as? [String: Any] {
+            for name in servers.keys { config["mcp_servers.\(name).enabled"] = false }
+        }
         var params: [String: Any] = [
             "cwd": FileManager.default.temporaryDirectory.appendingPathComponent("tandem-session").path,
             "ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only", "baseInstructions": system,
-            "config": ["web_search": "disabled"],
+            "config": config,
         ]
         if let chosen = await chosenModel() { params["model"] = chosen }
         if fast { params["serviceTier"] = "priority" }
@@ -113,15 +127,19 @@ public actor CodexProvider: ModelProvider {
         return stream
     }
 
-    private func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+    private func request(_ method: String, _ params: [String: Any], limit: Double? = nil) async throws -> [String: Any] {
         guard let p = process else { throw ProviderError("Codex is not running.") }
         nextID += 1
         let id = nextID
         return try await withCheckedThrowingContinuation { c in
             pending[id] = c
             p.send(["id": id, "method": method, "params": params])
+            // Other versions of Codex may never answer a question they do not know.
+            if let limit { Task { try? await Task.sleep(for: .seconds(limit)); giveUp(id) } }
         }
     }
+
+    private func giveUp(_ id: Int) { pending.removeValue(forKey: id)?.resume(throwing: ProviderError("Codex did not answer.")) }
 
     private func handle(_ m: [String: Any], from p: LineProcess) {
         guard p === process else { return }

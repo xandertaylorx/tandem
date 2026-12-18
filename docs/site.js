@@ -42,6 +42,19 @@ const scenes = {
       await Promise.allSettled(d.getAnimations().map(a => a.finished)); await s.wait(150);
       s.status('Highlight “Total”'); await s.move('it', 'total', .05, .9); $('total').classList.add('lit'); await s.wait(500); s.idle();
     }
+  },
+  play: {
+    text: 'In a camera window, Tandem puts a name badge on the player, counts down, makes its own pick, reads the hand and updates the score.',
+    async play(s) {
+      const pop = t => { $('call').textContent = t; if (!calm.matches && t) $('call').animate([{ transform: 'scale(.5)', opacity: 0 }, { transform: 'scale(1.08)', opacity: 1, offset: .6 }, { transform: 'none' }], 260); };
+      await s.ask('Rock paper scissors, first to two');
+      s.status('Watching'); $('badge').classList.add('in'); await s.wait(400); $('score').classList.add('in'); await s.wait(600);
+      $('fist').classList.add('pump');
+      for (const t of ['3', '2', '1']) { pop(t); await s.wait(650); }
+      $('fist').classList.remove('pump'); $('fist').textContent = '✌🏽'; pop('Tandem: rock ✊'); await s.wait(1500);
+      pop('Rock beats scissors'); $('score').textContent = 'Sam 1 · Tandem 2'; await s.wait(1600);
+      pop('Tandem wins 2–1'); s.idle();
+    }
   }
 };
 
@@ -77,7 +90,7 @@ function player(id) {
     write(el, text) {
       const r = box(el), h = $('hand'); h.textContent = text;
       const room = scene.clientWidth - (r.x + r.w + 28) > h.offsetWidth + 12;
-      h.style.left = (room ? r.x + r.w + 28 : r.x + r.w / 2 - h.offsetWidth / 2) + 'px'; h.style.top = (room ? r.y - 4 : r.y + r.h + 18) + 'px';
+      h.style.left = (room ? r.x + r.w + 28 : r.x - 26 - h.offsetWidth) + 'px'; h.style.top = r.y - (room ? 4 : 0) + 'px';
       if (!calm.matches) h.animate([{ clipPath: 'inset(-20% 100% -20% 0)' }, { clipPath: 'inset(-20% -5% -20% 0)' }], { duration: 600 });
     },
     listen(on) {
@@ -94,6 +107,7 @@ async function play(name) {
   document.querySelectorAll('.win').forEach(w => w.hidden = w.dataset.scene !== name);
   $('compose').classList.remove('in'); $('panel').classList.remove('open'); $('total').classList.remove('lit');
   $('typed').textContent = $('hand').textContent = ''; $('send').textContent = 'Send'; $('ink').replaceChildren(); $('scroll').style.transform = '';
+  $('badge').classList.remove('in'); $('score').classList.remove('in'); $('score').textContent = 'Sam 1 · Tandem 1'; $('call').textContent = ''; $('fist').textContent = '✊🏽'; $('fist').classList.remove('pump');
   $('pbtn').style.boxShadow = ''; s.idle();
   const w = scene.clientWidth;
   $('it').style.transform = `translate(${w * .5 - 186}px,84px)`; $('you').style.transform = `translate(${w - 70}px,${rest()}px)`;
@@ -110,7 +124,7 @@ function choose(t, focus) {
 }
 tabs.forEach((t, i) => {
   t.onclick = () => choose(t);
-  t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); choose(tabs[(i + d + 3) % 3], true); } };
+  t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); choose(tabs[(i + d + tabs.length) % tabs.length], true); } };
 });
 $('replay').onclick = () => play(current);
 let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; play(current); } });

@@ -48,6 +48,8 @@ final class LiveViewTests: XCTestCase {
         XCTAssertEqual(CommandParser.parse("timer 5:00 Tea"), .timer(300, "Tea"))
         XCTAssertEqual(CommandParser.parse("type  and more "), .type(" and more "))
         XCTAssertEqual(CommandParser.parse("type \"quoted\""), .type("quoted"))
+        XCTAssertNil(CommandParser.parse("<invoke name=\"bash\">"))
+        XCTAssertNil(CommandParser.parse("</invoke>"))
         XCTAssertEqual(CommandParser.parse("timer soon"), .say("timer soon"))
     }
 }
