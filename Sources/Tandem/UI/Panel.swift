@@ -18,6 +18,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     var openSettings: () -> Void = {}
     private let panel: Panel
     private var snapping = false
+    private var talkStarted: Date?
     private var dragEnd: Task<Void, Never>?
     private static let width: CGFloat = 452
 
@@ -44,6 +45,15 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         voice.onUtterance = { [weak self] text in self?.agent.submit(text) }
+        // Hold ⌘D to talk and let go to send; tap it to keep listening.
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let self, let t = self.talkStarted, !e.modifierFlags.contains(.command) else { return }
+                self.talkStarted = nil
+                if Date().timeIntervalSince(t) > 0.5 { self.voice.release() }
+            }
+            return e
+        }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) ?? false } ? nil : e
         }
@@ -51,7 +61,12 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
 
     private func handle(_ e: NSEvent) -> Bool {
         guard panel.isKeyWindow else { return false }
-        if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "d" { voice.toggle(); return true }
+        if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "d" {
+            guard !e.isARepeat else { return true }
+            talkStarted = Date()
+            if voice.listening { voice.stop(); talkStarted = nil } else { Task { await voice.start() } }
+            return true
+        }
         if e.keyCode == 53 {
             if !draft.isEmpty { draft = "" } else if !agent.running { hide() }
             return true
@@ -199,7 +214,7 @@ struct PanelView: View {
                     .buttonStyle(RoundButton(solid: true)).help("Stop (Esc twice)").accessibilityLabel("Stop")
             } else {
                 Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                    .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D)")
+                    .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D, or hold it while you speak)")
                     .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             }
         }

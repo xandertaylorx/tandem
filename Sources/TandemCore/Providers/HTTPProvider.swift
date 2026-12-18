@@ -2,7 +2,7 @@ import Foundation
 
 /// Anthropic, OpenAI-compatible and Ollama endpoints over one kept-alive connection.
 public actor HTTPProvider: ModelProvider {
-    private struct Message { var role: String; var text: String; var image: Data? }
+    private struct Message { var role: String; var text: String; var images: [Data] }
     private enum Wire { case anthropic, openai, ollama }
 
     private let config: ProviderConfig
@@ -46,7 +46,7 @@ public actor HTTPProvider: ModelProvider {
 
     public func stream(_ turn: Turn) async throws -> AsyncThrowingStream<String, Error> {
         cancel()
-        history.append(Message(role: "user", text: turn.text, image: turn.image))
+        history.append(Message(role: "user", text: turn.text, images: turn.images))
         prune()
         generation += 1
         let mine = generation
@@ -67,16 +67,16 @@ public actor HTTPProvider: ModelProvider {
 
     private func record(_ answer: String, _ turn: Int) {
         guard turn == generation, !answer.isEmpty else { return }
-        history.append(Message(role: "assistant", text: answer, image: nil))
+        history.append(Message(role: "assistant", text: answer, images: []))
     }
 
     /// Dropping old screens breaks the provider's prompt cache, so it happens rarely and in bulk.
     private func prune() {
         let size = history.reduce(0) { $0 + $1.text.count }
-        let images = history.filter { $0.image != nil }.count
-        guard size > budget || images > (config.kind.isLocal ? 1 : 8) else { return }
+        let images = history.reduce(0) { $0 + $1.images.count }
+        guard size > budget || images > (config.kind.isLocal ? 2 : 16) else { return }
         for i in history.indices.dropLast() {
-            history[i].image = nil
+            history[i].images = []
             if size > budget, history[i].role == "user", let cut = history[i].text.range(of: "\nAPP ") {
                 history[i].text = history[i].text[..<cut.lowerBound] + "\n(earlier screen omitted)"
                 forgotten = true
@@ -127,17 +127,17 @@ public actor HTTPProvider: ModelProvider {
         case .ollama:
             let m: [[String: Any]] = [["role": "system", "content": system]] + history.map {
                 var d: [String: Any] = ["role": $0.role, "content": $0.text]
-                if let i = $0.image { d["images"] = [i.base64EncodedString()] }
+                if !$0.images.isEmpty { d["images"] = $0.images.map { $0.base64EncodedString() } }
                 return d
             }
             return ("api/chat", ollamaBody(messages: m))
         case .openai:
             let m: [[String: Any]] = [["role": "system", "content": system]] + history.map {
-                guard let i = $0.image else { return ["role": $0.role, "content": $0.text] }
-                return ["role": $0.role, "content": [
-                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + i.base64EncodedString()]],
-                    ["type": "text", "text": $0.text],
-                ]]
+                if $0.images.isEmpty { return ["role": $0.role, "content": $0.text] }
+                let pictures: [[String: Any]] = $0.images.map {
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]]
+                }
+                return ["role": $0.role, "content": pictures + [["type": "text", "text": $0.text]]]
             }
             var b: [String: Any] = ["model": config.model, "messages": m, "stream": true]
             if config.kind == .openai {
@@ -148,7 +148,7 @@ public actor HTTPProvider: ModelProvider {
         case .anthropic:
             let m: [[String: Any]] = history.map {
                 var c: [[String: Any]] = []
-                if let i = $0.image {
+                for i in $0.images {
                     c.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg",
                                                            "data": i.base64EncodedString()]])
                 }

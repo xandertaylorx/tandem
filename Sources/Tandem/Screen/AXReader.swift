@@ -64,6 +64,8 @@ final class AXReader: @unchecked Sendable {
     func reset() { lock.withLock { ids = [:]; refs = [:]; textIDs = [:]; nextID = 1 } }
     func element(_ id: Int) -> AXUIElement? { lock.withLock { refs[id] } }
 
+    func newID() -> Int { lock.withLock { defer { nextID += 1 }; return nextID } }
+
     private func id(for e: AXUIElement) -> Int {
         lock.withLock {
             if let n = ids[AXKey(element: e)] { return n }
@@ -92,6 +94,32 @@ final class AXReader: @unchecked Sendable {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.5)
             AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    /// Whether the page in a browser's front window has arrived: loaded, with something on it.
+    /// Returns nil where there is no web page to ask.
+    func pageReady(pid: pid_t) async -> Bool? {
+        await perform {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            guard let window = app.child(kAXFocusedWindowAttribute) else { return nil }
+            var level = [window], page: AXUIElement?
+            for _ in 0..<14 where page == nil {
+                page = level.first { $0.role == "AXWebArea" }
+                level = Array(level.flatMap { $0.elements(kAXChildrenAttribute) }.prefix(60))
+            }
+            guard let page else { return nil }
+            if let p = page.get("AXLoadingProgress") as? Double, p < 1 { return false }
+            if let loaded = page.get("AXLoaded") as? Bool, !loaded { return false }
+            // Count what is there, stopping early: an empty shell is not a page yet.
+            var queue = [page], links = 0, seen = 0
+            while !queue.isEmpty, seen < 900, links < 4 {
+                let e = queue.removeFirst()
+                seen += 1
+                if ["AXLink", "AXButton", "AXTextField", "AXStaticText"].contains(e.role) { links += 1 } else { queue += e.elements(kAXChildrenAttribute) }
+            }
+            return links >= 4
         }
     }
 

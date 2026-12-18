@@ -13,7 +13,12 @@ struct Mark: Identifiable, Equatable {
     /// The control this drawing belongs to. It follows the control as the page scrolls.
     var anchor: Int?
     var hidden = false
+    var width = 4.0
 }
+
+/// A card that stays put until it is changed, such as a scoreboard.
+struct Pin: Equatable { var place: PinPlace; var text: String; var color: Color; var area: CGRect; var until: Date? }
+struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect }
 
 struct NumberTag: Identifiable { let id: Int; let point: CGPoint }
 
@@ -22,6 +27,8 @@ struct NumberTag: Identifiable { let id: Int; let point: CGPoint }
 final class OverlayModel: ObservableObject {
     @Published var marks: [Mark] = []
     @Published var numbers: [NumberTag] = []
+    @Published var pins: [String: Pin] = [:]
+    @Published var big: Big?
     @Published var pointer: CGPoint?
     @Published var travel = 0.0
     @Published var hovered: UUID?
@@ -38,9 +45,16 @@ final class Overlay {
     private var hidePointer: Task<Void, Never>?
     private var pen = Color(red: 1, green: 0.27, blue: 0.23)
     private var paper: Color?
+    private var hideBig: Task<Void, Never>?
+    private let stream: ScreenStream
+    /// What each drawing that is not on a known control is holding on to.
+    private var trackers: [UUID: Tracker] = [:]
+    private var seenChanges = -1
+    var width = 4.0
 
-    init(ax: AXReader) {
+    init(ax: AXReader, stream: ScreenStream) {
         self.ax = ax
+        self.stream = stream
         build()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.build() }
@@ -69,20 +83,56 @@ final class Overlay {
 
     // MARK: Drawing
 
-    func add(_ kind: MarkKind, at rect: CGRect, anchor: Int?, text: String) {
+    func add(_ kind: MarkKind, at rect: CGRect, anchor: Int?, text: String, seen: CFAbsoluteTime? = nil) {
         // A note on something already circled becomes that drawing's label.
         if kind == .note, let anchor, let i = model.marks.lastIndex(where: { $0.anchor == anchor && $0.text.isEmpty }) {
             model.marks[i].text = text
             return
         }
-        model.marks.append(Mark(kind: kind, rect: rect, text: text, color: pen, background: paper, anchor: anchor))
+        // Each person or control wears one badge at a time.
+        if kind == .tag, let anchor { model.marks.removeAll { $0.kind == .tag && $0.anchor == anchor } }
+        model.marks.append(Mark(kind: kind, rect: rect, text: text, color: pen, background: paper, anchor: anchor, width: width))
         startFollowing()
+        guard let i = model.marks.indices.last, isFree(model.marks[i]), stream.running else { return }
+        // Found first, then drawn, so it never appears in the wrong place.
+        let id = model.marks[i].id
+        model.marks[i].hidden = true
+        Task {
+            let found = await stream.follow(rect, since: seen ?? CFAbsoluteTimeGetCurrent())
+            guard let i = model.marks.firstIndex(where: { $0.id == id }) else { return }
+            if let found { trackers[id] = found.tracker; model.marks[i].rect = found.rect }
+            model.marks[i].hidden = false
+        }
+    }
+
+    func pin(_ name: String, _ place: PinPlace, _ text: String, in area: CGRect) {
+        model.pins[name] = text.isEmpty ? nil : Pin(place: place, text: text, color: pen, area: area)
+    }
+
+    func big(_ text: String, in area: CGRect, hold: Double = 2) {
+        hideBig?.cancel()
+        model.big = text.isEmpty ? nil : Big(text: text, area: area)
+        hideBig = Task { try? await Task.sleep(for: .seconds(hold)); if !Task.isCancelled { model.big = nil } }
+    }
+
+    /// A countdown everyone can see, with a sound at the end.
+    func timer(_ seconds: Double, _ name: String, in area: CGRect) {
+        let key = "timer \(name)", end = Date().addingTimeInterval(seconds)
+        model.pins[key] = Pin(place: .topright, text: name, color: pen, area: area, until: end)
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            // It may have been cleared or replaced since.
+            guard model.pins[key]?.until == end else { return }
+            model.pins[key] = nil
+            NSSound(named: "Glass")?.play()
+            big(name.isEmpty ? "Time’s up" : "\(name): time’s up", in: area, hold: 5)
+        }
     }
 
     func line(_ points: [CGPoint]) {
         let xs = points.map(\.x), ys = points.map(\.y)
         let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-        model.marks.append(Mark(kind: nil, rect: box, points: points, color: pen))
+        model.marks.append(Mark(kind: nil, rect: box, points: points, color: pen, width: width))
     }
 
     func color(_ name: String, _ background: String?) -> Bool {
@@ -100,6 +150,10 @@ final class Overlay {
     func clear() {
         model.marks = []
         model.numbers = []
+        model.pins = [:]
+        trackers = [:]
+        width = 4
+        model.big = nil
         model.hovered = nil
         setClickable(false)
         follow?.invalidate()
@@ -130,15 +184,54 @@ final class Overlay {
     /// Keeps drawings attached to the controls they point at.
     private func startFollowing() {
         guard follow == nil else { return }
-        follow = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reposition() }
+        follow = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reposition(); self?.track() }
+        }
+    }
+
+    /// Not on a known control, and pointing at something rather than free-standing.
+    private func isFree(_ m: Mark) -> Bool { m.kind != nil && m.kind != .note && m.kind != .write && m.anchor.flatMap(ax.element) == nil }
+    private var tracking = false
+    /// Holds drawings to whatever they were drawn around, in apps that have no controls to follow.
+    private func track() {
+        guard !tracking, stream.running, stream.changeCount != seenChanges else { return }
+        let bounds = CGDisplayBounds(stream.displayID)
+        let free = model.marks.filter { isFree($0) && trackers[$0.id] != nil && bounds.intersects($0.rect) }
+        trackers = trackers.filter { t in free.contains { $0.id == t.key } }
+        guard !free.isEmpty else { return }
+        seenChanges = stream.changeCount
+        tracking = true
+        let known = trackers, stream = stream
+        Task {
+            let (next, moved) = await Task.detached(priority: .userInitiated) { () -> ([UUID: Tracker], [UUID: CGPoint]) in
+                var next = known, moved: [UUID: CGPoint] = [:]
+                guard let f = stream.gray() else { return (next, moved) }
+                let k = CGFloat(f.width) / bounds.width
+                for m in free {
+                    if var t = known[m.id] {
+                        if t.update(f) { moved[m.id] = CGPoint(x: bounds.minX + t.center.x / k, y: bounds.minY + t.center.y / k) }
+                        next[m.id] = t
+                    }
+                }
+                return (next, moved)
+            }.value
+            for (id, t) in next where trackers[id] != nil { trackers[id] = t }
+            for (id, p) in moved {
+                guard let i = model.marks.firstIndex(where: { $0.id == id }) else { continue }
+                let r = model.marks[i].rect, dx = p.x - r.midX, dy = p.y - r.midY
+                // Ignore shimmer, and glide rather than jump.
+                if hypot(dx, dy) > 1.2 { model.marks[i].rect = r.offsetBy(dx: dx * 0.75, dy: dy * 0.75) }
+            }
+            tracking = false
         }
     }
 
     private var repositioning = false
+    private var lastReposition = Date.distantPast
     private func reposition() {
         let anchored = model.marks.compactMap { m in m.anchor.flatMap { a in ax.element(a).map { (m.id, $0) } } }
-        guard !anchored.isEmpty, !repositioning else { return }
+        guard !anchored.isEmpty, !repositioning, Date().timeIntervalSince(lastReposition) > 0.09 else { return }
+        lastReposition = Date()
         repositioning = true
         Task {
             let frames = await ax.perform { anchored.map { ($0.0, $0.1.frame) } }
@@ -186,6 +279,7 @@ struct OverlayView: View {
     let remove: (UUID) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private func here(_ r: CGRect) -> Bool { CGRect(origin: origin, size: size).contains(CGPoint(x: r.midX, y: r.midY)) }
     private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
     private func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -origin.x, dy: -origin.y) }
 
@@ -205,6 +299,12 @@ struct OverlayView: View {
                     }
                     .buttonStyle(.plain).accessibilityLabel("Remove drawing").position(x: b.midX, y: b.midY)
                 }
+            }
+            ForEach(model.pins.sorted { $0.key < $1.key }, id: \.key) { _, pin in
+                if here(pin.area) { PinView(pin: pin, area: local(pin.area)) }
+            }
+            if let big = model.big, here(big.area) {
+                BigView(text: big.text, area: local(big.area), animate: !reduceMotion).id(big.id)
             }
             ForEach(model.numbers) { n in
                 let p = local(n.point)
@@ -227,6 +327,62 @@ struct OverlayView: View {
 
 enum Palette { static let accent = Color(red: 1, green: 0.76, blue: 0.2) }
 
+/// Cards drawn over live video need to read against anything.
+struct PinView: View {
+    let pin: Pin
+    let area: CGRect
+    private var alignment: Alignment {
+        switch pin.place {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .left: return .leading
+        case .right: return .trailing
+        case .topleft: return .topLeading
+        case .topright: return .topTrailing
+        case .bottomleft: return .bottomLeading
+        case .bottomright: return .bottomTrailing
+        }
+    }
+    var body: some View {
+        Group {
+            if let end = pin.until {
+                HStack(spacing: 12) {
+                    if !pin.text.isEmpty { Text(pin.text) }
+                    Text(timerInterval: min(Date(), end)...end, countsDown: true)
+                }
+            } else { Text(pin.text) }
+        }
+            .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().multilineTextAlignment(.center)
+            .foregroundStyle(.white).contentTransition(.numericText())
+            .padding(.horizontal, 20).padding(.vertical, 11)
+            .background(Color(white: 0.07).opacity(0.88), in: RoundedRectangle(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+            .frame(maxWidth: max(120, area.width - 48), alignment: .center)
+            .fixedSize()
+            .padding(24).padding(.top, pin.place.rawValue.hasPrefix("top") ? 24 : 0)
+            .frame(width: area.width, height: area.height, alignment: alignment)
+            .offset(x: area.minX, y: area.minY)
+            .animation(.snappy, value: pin.text)
+    }
+}
+
+struct BigView: View {
+    let text: String
+    let area: CGRect
+    let animate: Bool
+    @State private var shown = false
+    var body: some View {
+        let size = min(150, max(44, area.width / CGFloat(max(4, text.count)) * 1.25))
+        Text(text).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.55), radius: 3, y: 2).shadow(color: .black.opacity(0.4), radius: 18)
+            .multilineTextAlignment(.center).minimumScaleFactor(0.4)
+            .scaleEffect(shown || !animate ? 1 : 0.4).opacity(shown || !animate ? 1 : 0)
+            .frame(width: area.width * 0.92, height: area.height)
+            .offset(x: area.minX + area.width * 0.04, y: area.minY)
+            .onAppear { withAnimation(.spring(duration: 0.32, bounce: 0.45)) { shown = true } }
+    }
+}
+
 struct PointerView: View {
     var body: some View {
         Image(systemName: "cursorarrow").font(.system(size: 24, weight: .bold))
@@ -243,7 +399,7 @@ struct MarkView: View {
     let animate: Bool
     @State private var progress: CGFloat = 0
 
-    private var stroke: StrokeStyle { StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round) }
+    private var stroke: StrokeStyle { StrokeStyle(lineWidth: mark.width, lineCap: .round, lineJoin: .round) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -261,18 +417,24 @@ struct MarkView: View {
             case .arrow: ink(Arrow(tip: tip, tail: tail)); label
             case .note: card.frame(maxWidth: 320, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                 .offset(x: min(rect.minX, bounds.width - 330), y: min(mark.anchor == nil ? rect.minY : rect.maxY + 6, bounds.height - 90))
+            case .tag:
+                Text(mark.text).font(.system(size: 19, weight: .semibold, design: .rounded)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 14).padding(.vertical, 6).background(mark.color, in: Capsule())
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                    .position(x: rect.midX, y: max(24, rect.minY - (mark.anchor == nil ? 0 : rect.height * 0.35) - 22))
             case .write:
-                Text(mark.text).font(.custom("Bradley Hand", size: 34).weight(.bold)).foregroundStyle(mark.color)
+                Handwriting(text: mark.text, color: mark.color, animate: animate)
                     .padding(mark.background == nil ? 0 : 10)
                     .background(mark.background ?? .clear, in: RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: .black.opacity(mark.background == nil ? 0.6 : 0), radius: 2)
+                    .shadow(color: .black.opacity(mark.background == nil ? 0.9 : 0), radius: 1)
+                    .shadow(color: .black.opacity(mark.background == nil ? 0.55 : 0), radius: 6)
                     .frame(maxWidth: max(200, bounds.width - rect.minX - 20), alignment: .leading)
                     .offset(x: rect.minX, y: rect.minY)
-            case nil: ink(Path { $0.addLines(points) })
+            case nil: ink(Smooth(points: points))
             }
         }
         .opacity(mark.kind == .note || mark.kind == .write || mark.kind == .highlight ? Double(progress) : 1)
-        .onAppear { if animate { withAnimation(.easeOut(duration: 0.35)) { progress = 1 } } else { progress = 1 } }
+        .onAppear { if animate { withAnimation(.easeOut(duration: mark.kind == nil ? min(0.9, 0.2 + Double(points.count) * 0.02) : 0.35)) { progress = 1 } } else { progress = 1 } }
         .accessibilityElement(children: .combine)
     }
 
@@ -301,6 +463,41 @@ struct MarkView: View {
             card.frame(maxWidth: 320).fixedSize(horizontal: false, vertical: true)
                 .position(x: x, y: mark.kind == .arrow ? anchor.y + (above ? -18 : 18) : anchor.y)
                 .opacity(Double(progress))
+        }
+    }
+}
+
+/// Words that appear letter by letter, the way they would be written. The whole text is laid out from the
+/// start, so nothing shifts as it fills in.
+struct Handwriting: View {
+    let text: String
+    let color: Color
+    let animate: Bool
+    @State private var began = Date()
+    private var pace: Double { min(0.035, 1.6 / Double(max(text.count, 1))) }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: !animate || Date().timeIntervalSince(began) > Double(text.count) * pace + 0.3)) { t in
+            let shown = animate ? min(text.count, Int(t.date.timeIntervalSince(began) / pace)) : text.count
+            (Text(text.prefix(shown)).foregroundColor(color) + Text(text.dropFirst(shown)).foregroundColor(.clear))
+                .font(.custom("Bradley Hand", size: 34).weight(.bold))
+        }
+    }
+}
+
+/// A curve through the points. Two points, or a sharp zigzag of a few, stay straight.
+struct Smooth: Shape {
+    let points: [CGPoint]
+    func path(in _: CGRect) -> Path {
+        Path { p in
+            guard let first = points.first else { return }
+            p.move(to: first)
+            guard points.count > 4 else { p.addLines(points); return }
+            for i in 0..<points.count - 1 {
+                let a = points[max(i - 1, 0)], b = points[i], c = points[i + 1], d = points[min(i + 2, points.count - 1)]
+                p.addCurve(to: c, control1: CGPoint(x: b.x + (c.x - a.x) / 6, y: b.y + (c.y - a.y) / 6),
+                           control2: CGPoint(x: c.x - (d.x - b.x) / 6, y: c.y - (d.y - b.y) / 6))
+            }
         }
     }
 }

@@ -58,6 +58,7 @@ public enum Instant {
     }
 
     private static let shortcuts: [String: [String]] = [
+        "up": ["up"], "down": ["down"], "left": ["left"], "right": ["right"],
         "go back": ["cmd+["], "back": ["cmd+["], "go forward": ["cmd+]"], "new tab": ["cmd+t"],
         "open a new tab": ["cmd+t"], "close tab": ["cmd+w"], "close this tab": ["cmd+w"],
         "reopen tab": ["cmd+shift+t"], "next tab": ["ctrl+tab"], "previous tab": ["ctrl+shift+tab"],

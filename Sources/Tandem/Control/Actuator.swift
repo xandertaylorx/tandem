@@ -79,14 +79,15 @@ final class Actuator {
 
     private func mouseClick(_ p: CGPoint, _ kind: ClickKind) async {
         let home = CGEvent(source: nil)?.location
+        let flags: CGEventFlags = kind == .shift ? .maskShift : kind == .command ? .maskCommand : []
         let button: CGMouseButton = kind == .right ? .right : .left
         let (down, up): (CGEventType, CGEventType) = kind == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
         mouse(.mouseMoved, p, button)
         try? await Task.sleep(for: .milliseconds(12))
         for n in 1...(kind == .double ? 2 : 1) {
-            mouse(down, p, button, clicks: n)
+            mouse(down, p, button, clicks: n, flags: flags)
             try? await Task.sleep(for: .milliseconds(12))
-            mouse(up, p, button, clicks: n)
+            mouse(up, p, button, clicks: n, flags: flags)
         }
         if let home {
             try? await Task.sleep(for: .milliseconds(25))
@@ -94,8 +95,9 @@ final class Actuator {
         }
     }
 
-    private func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int = 1) {
+    private func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int = 1, flags: CGEventFlags = []) {
         guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
+        if !flags.isEmpty { e.flags = flags }
         e.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
         post(e)
     }
@@ -163,6 +165,26 @@ final class Actuator {
         return .ok
     }
 
+    /// Keeps a key down, as games expect. It is always let go, even if the task is stopped.
+    func hold(_ text: String, _ seconds: Double, allowed: () -> Bool) async -> Outcome {
+        guard let k = KeyCombo(text) else { return .failed("unknown key") }
+        func send(_ down: Bool, again: Bool = false) {
+            guard let e = CGEvent(keyboardEventSource: source, virtualKey: k.keyCode, keyDown: down) else { return }
+            e.flags = k.flags
+            if again { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            post(e)
+        }
+        send(true)
+        defer { send(false) }
+        let end = CFAbsoluteTimeGetCurrent() + seconds
+        while CFAbsoluteTimeGetCurrent() < end {
+            guard allowed() else { return .failed("the key was let go early") }
+            try? await Task.sleep(for: .milliseconds(33))
+            send(true, again: true)
+        }
+        return .ok
+    }
+
     private func press(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
@@ -218,6 +240,8 @@ final class Actuator {
             for _ in 0..<150 where NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
                 try? await Task.sleep(for: .milliseconds(20))
             }
+            // In front is not yet ready: there is nothing to read until its window is up.
+            for _ in 0..<75 where Displays.frontWindow(app.processIdentifier) == nil { try? await Task.sleep(for: .milliseconds(20)) }
             return .ok
         } catch { return .failed(error.localizedDescription) }
     }

@@ -15,6 +15,21 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var changes = 0
     private(set) var displayID: CGDirectDisplayID = 0
     var excluded: Set<String> = []
+    private var recent: [(time: CFAbsoluteTime, jpeg: Data)] = []
+    private var past: [(time: CFAbsoluteTime, gray: GrayFrame)] = []
+    private var _recording = false
+    private var _area: CGRect?
+
+    /// While on, keeps small frames of the last few seconds, so the model can see what just happened.
+    var recording: Bool {
+        get { lock.withLock { _recording } }
+        set { lock.withLock { _recording = newValue; if !newValue { recent = []; past = [] } } }
+    }
+    /// The window in use, in screen coordinates. Pictures show only this; the rest is left grey.
+    var area: CGRect? {
+        get { lock.withLock { _area } }
+        set { lock.withLock { if newValue != _area { _area = newValue; recent = [] } } }
+    }
 
     static var allowed: Bool { CGPreflightScreenCaptureAccess() }
 
@@ -31,6 +46,7 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         config.height = Int(CGFloat(display.height) * scale)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         config.showsCursor = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
         config.queueDepth = 3
         let s = SCStream(filter: filter(content, display), configuration: config, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -78,11 +94,68 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             latest = pixels
             if dirty == 0 || dirty / total > 0.0008 { changedAt = CFAbsoluteTimeGetCurrent(); changes += 1 }
         }
+        let now = CFAbsoluteTimeGetCurrent()
+        if lock.withLock({ _recording && now - (past.last?.time ?? 0) > 0.06 }), let g = gray() {
+            lock.withLock {
+                past.append((now, g))
+                past.removeAll { now - $0.time > 5 }
+            }
+        }
+        guard lock.withLock({ _recording && now - (recent.last?.time ?? 0) > 0.12 }) else { return }
+        let bounds = CGDisplayBounds(displayID), size = Observer.modelSize(bounds)
+        guard let small = jpeg(size: CGSize(width: size.width / 2, height: size.height / 2), quality: 0.5) else { return }
+        lock.withLock {
+            recent.append((now, small))
+            recent.removeAll { now - $0.time > 8 }
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         self.stream = nil
         lock.withLock { latest = nil }
+    }
+
+    /// A quarter-size grey copy, for following things that drawings are attached to.
+    func gray() -> GrayFrame? {
+        guard let p = frame(), CVPixelBufferGetPixelFormatType(p) == kCVPixelFormatType_32BGRA else { return nil }
+        CVPixelBufferLockBaseAddress(p, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(p, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(p)?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let row = CVPixelBufferGetBytesPerRow(p), w = CVPixelBufferGetWidth(p) / 4, h = CVPixelBufferGetHeight(p) / 4
+        let pixels = [UInt8](unsafeUninitializedCapacity: w * h) { out, n in
+            for y in 0..<h {
+                // Averaging a 2x2 grid in each block is enough to keep text from shimmering.
+                let a = base + (y * 4 + 1) * row, b = base + (y * 4 + 3) * row
+                for x in 0..<w {
+                    let i = x * 16 + 4, j = i + 8
+                    let green = Int(a[i + 1]) + Int(a[j + 1]) + Int(b[i + 1]) + Int(b[j + 1])
+                    let red = Int(a[i + 2]) + Int(b[j + 2]), blue = Int(a[j]) + Int(b[i])
+                    out[y * w + x] = UInt8((green + red + blue) / 8)
+                }
+            }
+            n = w * h
+        }
+        return GrayFrame(width: w, height: h, pixels: pixels)
+    }
+
+    /// The model answers about a picture that is already a second old. This finds what was in `rect` then
+    /// and follows it up to now, so drawings and clicks land on moving things.
+    func follow(_ rect: CGRect, since time: CFAbsoluteTime) async -> (tracker: Tracker, rect: CGRect)? {
+        let bounds = CGDisplayBounds(displayID)
+        return await Task.detached(priority: .userInitiated) { [self] in
+            let all = lock.withLock { past }
+            let first = all.lastIndex { $0.time <= time } ?? 0
+            var frames = all.suffix(from: min(first, all.count)).map(\.gray)
+            if let g = gray() { frames.append(g) }
+            guard let start = frames.first else { return nil }
+            let k = CGFloat(start.width) / bounds.width
+            // The middle of the box, so the pattern is the thing itself and not what is behind it.
+            let core = rect.insetBy(dx: rect.width * 0.16, dy: rect.height * 0.16)
+            guard var t = Tracker(start, around: CGRect(x: (core.minX - bounds.minX) * k, y: (core.minY - bounds.minY) * k,
+                                                        width: core.width * k, height: core.height * k)) else { return nil }
+            for f in frames.dropFirst() { _ = t.update(f) }
+            return (t, rect.offsetBy(dx: bounds.minX + t.center.x / k - rect.midX, dy: bounds.minY + t.center.y / k - rect.midY))
+        }.value
     }
 
     func frame() -> CVPixelBuffer? { lock.withLock { latest } }
@@ -112,13 +185,26 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         return false
     }
 
+    /// Up to `limit` small frames from since `start`, evenly spread and oldest first, without the current one.
+    func frames(since start: CFAbsoluteTime, limit: Int) -> [Data] {
+        let all = lock.withLock { recent }.filter { $0.time >= start }.dropLast().map(\.jpeg)
+        guard all.count > limit else { return Array(all) }
+        return limit < 2 ? Array(all.suffix(limit)) : (0..<limit).map { all[$0 * (all.count - 1) / (limit - 1)] }
+    }
+
     /// JPEG of the latest frame, scaled to the coordinate space the model uses.
-    func jpeg(size: CGSize) -> Data? {
+    func jpeg(size: CGSize, quality: Double = 0.6) -> Data? {
         guard let pixels = frame() else { return nil }
         let image = CIImage(cvPixelBuffer: pixels)
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
+        var scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
                                                              y: size.height / image.extent.height))
-        let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.6]
+        let full = scaled.extent, bounds = CGDisplayBounds(displayID)
+        if let a = area?.intersection(bounds), !a.isNull, bounds.width > 0 {
+            let k = size.width / bounds.width
+            let shown = CGRect(x: (a.minX - bounds.minX) * k, y: (bounds.maxY - a.maxY) * k, width: a.width * k, height: a.height * k).integral
+            scaled = scaled.cropped(to: shown).composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: full)).cropped(to: full)
+        }
+        let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
         return context.jpegRepresentation(of: scaled, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: options)
     }
 }

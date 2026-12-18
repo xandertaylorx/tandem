@@ -2,9 +2,11 @@ import Foundation
 
 public struct Turn: Sendable {
     public var text: String
-    /// JPEG of the current screen, when the model needs pixels.
-    public var image: Data?
-    public init(text: String, image: Data? = nil) { self.text = text; self.image = image }
+    /// JPEGs of the screen, oldest first, when the model needs pixels. Several in a row show movement.
+    public var images: [Data]
+    public init(text: String, images: [Data] = []) { self.text = text; self.images = images }
+    /// Roughly what the pictures cost, in characters of text.
+    var pictureSize: Int { images.reduce(0) { $0 + min(6_000, $1.count / 12) } }
 }
 
 /// A model behind one conversation. Implementations keep their connection or process warm

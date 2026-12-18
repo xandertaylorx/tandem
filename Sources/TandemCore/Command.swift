@@ -8,11 +8,16 @@ public enum Target: Equatable, Sendable {
     case rect(CGRect)
 }
 
-public enum ClickKind: String, Equatable, Sendable { case single, double, right }
+public enum ClickKind: String, Equatable, Sendable { case single, double, right, shift, command }
 public enum ScrollDirection: String, Equatable, Sendable { case up, down, left, right, top, bottom }
 public enum MarkKind: String, Equatable, Sendable, CaseIterable {
     case circle, box, arrow, underline, highlight, note, write
+    /// A name badge that rides above a person or control.
+    case tag
 }
+
+/// Where a pinned card sits in the window being used.
+public enum PinPlace: String, Equatable, Sendable, CaseIterable { case top, bottom, left, right, topleft, topright, bottomleft, bottomright }
 
 /// One line of model output. Commands are deliberately tiny so the first one can run
 /// a few tokens into the response.
@@ -23,17 +28,27 @@ public enum Command: Equatable, Sendable {
     case type(String)
     case fill(Target, String)
     case key(String)
+    case hold(String, Double)
     case scroll(ScrollDirection, Int, Target?)
     case open(String)
     case url(String)
     case menu([String])
     case wait(Double)
-    case watch(Double)
+    /// Wait up to some seconds for a change, looking no more often than every few seconds.
+    case watch(Double, every: Double)
     case display(Int)
-    case look
+    /// See the screen: one picture, or everything that happens over some seconds.
+    case look(Double)
     case mark(MarkKind, Target, String)
     case line([CGPoint])
     case color(String, String?)
+    case big(String)
+    case count([String])
+    case pick([String])
+    case pin(String, PinPlace, String)
+    case timer(Double, String)
+    case pen(Double)
+    case pause(Double)
     case clear
     case say(String)
     case ask(String)
@@ -44,7 +59,7 @@ public enum Command: Equatable, Sendable {
     /// True when the command touches the user's apps, as opposed to talking or drawing.
     public var controlsMac: Bool {
         switch self {
-        case .click, .hover, .drag, .type, .fill, .key, .scroll, .open, .url, .menu: return true
+        case .click, .hover, .drag, .type, .fill, .key, .hold, .scroll, .open, .url, .menu: return true
         default: return false
         }
     }
@@ -62,11 +77,14 @@ public enum Command: Equatable, Sendable {
         case .click(let t, .single): return "Click \(name(t))"
         case .click(let t, .double): return "Double-click \(name(t))"
         case .click(let t, .right): return "Right-click \(name(t))"
+        case .click(let t, .shift): return "Shift-click \(name(t))"
+        case .click(let t, .command): return "Command-click \(name(t))"
         case .hover(let t): return "Hover \(name(t))"
         case .drag(let a, let b): return "Drag \(name(a)) to \(name(b))"
         case .type(let s): return "Type “\(s.prefix(40))”"
         case .fill(let t, let s): return "Fill \(name(t)) with “\(s.prefix(40))”"
         case .key(let k): return "Press \(k)"
+        case .hold(let k, _): return "Hold \(k)"
         case .scroll(let d, _, _): return "Scroll \(d.rawValue)"
         case .open(let a): return "Open \(a)"
         case .url(let u): return "Go to \(u)"
@@ -79,6 +97,13 @@ public enum Command: Equatable, Sendable {
         case .line: return "Draw line"
         case .color(let c, _): return "Use \(c)"
         case .clear: return "Clear drawings"
+        case .big(let s): return s
+        case .count: return "Count down"
+        case .pick: return "Make a choice"
+        case .pin(_, _, let s): return s
+        case .timer(let s, let t): return "Start a \(Int(s)) second timer" + (t.isEmpty ? "" : " for \(t)")
+        case .pen: return "Change the pen"
+        case .pause: return "Pause"
         case .say(let s), .ask(let s), .confirm(let s), .done(let s): return s
         case .remember(let s): return "Remember: \(s)"
         }
@@ -98,12 +123,20 @@ public enum CommandParser {
         guard let first = split.first else { return nil }
         let verb = first.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ":"))
         let rest = split.count > 1 ? String(split[1]).trimmingCharacters(in: .whitespaces) : ""
+        // Spaces around typed words are part of the text: "type  and more" continues a sentence.
+        if verb == "type", !rest.isEmpty, let at = raw.range(of: first) {
+            let typed = raw[at.upperBound...].dropFirst().trimmingCharacters(in: .newlines)
+            return .type(unescape(typed))
+        }
         return command(verb, rest) ?? .say(line)
     }
 
     private static func command(_ verb: String, _ rest: String) -> Command? {
         switch verb {
-        case "click", "tap": return target(rest).map { .click($0.0, .single) }
+        case "click", "tap":
+            return target(rest).map { t, how in
+                .click(t, ["shift": .shift, "cmd": .command, "command": .command, "double": .double, "right": .right][how.lowercased()] ?? .single)
+            }
         case "double", "doubleclick": return target(rest).map { .click($0.0, .double) }
         case "right", "rightclick": return target(rest).map { .click($0.0, .right) }
         case "hover": return target(rest).map { .hover($0.0) }
@@ -134,9 +167,33 @@ public enum CommandParser {
                 .filter { !$0.isEmpty }
             return path.count < 2 ? nil : .menu(path)
         case "wait": return rest.isEmpty ? .wait(1) : Double(rest).map { .wait(min(max($0, 0), 10)) }
-        case "watch": return rest.isEmpty ? .watch(30) : Double(rest).map { .watch(min(max($0, 1), 600)) }
+        case "watch":
+            let n = rest.split(separator: " ").map { Double($0) }
+            if n.contains(nil) { return nil }
+            return .watch(min(max((n.first ?? 30)!, 1), 3600), every: n.count > 1 ? min(max(n[1]!, 0), 600) : 0)
+        case "hold":
+            let p = rest.split(separator: " ").map(String.init)
+            guard let k = p.first?.lowercased(), KeyCombo(k) != nil else { return nil }
+            return .hold(k, min(max(p.count > 1 ? Double(p[1]) ?? 1 : 1, 0.05), 10))
+        case "timer":
+            let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            guard let s = p.first.flatMap(seconds), s > 0 else { return nil }
+            return .timer(min(s, 86_400), p.count > 1 ? unquote(p[1]) : "")
+        case "pen": return Double(rest).map { .pen(min(max($0, 1), 60)) }
+        case "pause": return Double(rest).map { .pause(min(max($0, 0), 10)) }
+        case "big": return .big(unquote(rest))
+        case "count", "countdown":
+            let parts = choices(rest)
+            return parts.isEmpty ? nil : .count(Array(parts.prefix(12)))
+        case "pick":
+            let parts = choices(rest)
+            return parts.count < 2 ? nil : .pick(parts)
+        case "pin":
+            let p = rest.split(separator: " ", maxSplits: 2).map(String.init)
+            guard p.count >= 2, let place = PinPlace(rawValue: p[1].lowercased().replacingOccurrences(of: "-", with: "")) else { return nil }
+            return .pin(p[0].lowercased(), place, p.count > 2 ? unquote(p[2]).replacingOccurrences(of: "\\n", with: "\n") : "")
         case "display": return Int(rest).map { .display($0) }
-        case "look": return rest.isEmpty ? .look : nil
+        case "look": return rest.isEmpty ? .look(0) : Double(rest).map { .look(min(max($0, 0), 10)) }
         case "line":
             let pts = rest.split(separator: " ").compactMap { numbers(String($0)) }
                 .filter { $0.count == 2 }.map { CGPoint(x: $0[0], y: $0[1]) }
@@ -156,6 +213,16 @@ public enum CommandParser {
             guard let kind = verb == "label" ? .note : MarkKind(rawValue: verb), let (t, label) = target(rest) else { return nil }
             return .mark(kind, t, unquote(label).replacingOccurrences(of: "\\n", with: "\n"))
         }
+    }
+
+    /// `90`, `5:00` or `1:30:00`.
+    private static func seconds(_ s: String) -> Double? {
+        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
+        return p.contains(nil) || p.count > 3 ? nil : p.reduce(0) { $0 * 60 + $1! }
+    }
+
+    private static func choices(_ s: String) -> [String] {
+        s.split(separator: s.contains("|") ? "|" : ",").map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
     }
 
     /// Reads a target from the front of the text: `12`, `[12]`, `#12`, `640,400` or `x,y,w,h`.

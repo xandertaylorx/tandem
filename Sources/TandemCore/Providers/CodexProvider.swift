@@ -91,11 +91,11 @@ public actor CodexProvider: ModelProvider {
         }
         if running { await waitForTurnEnd() }
         var input: [[String: Any]] = []
-        if let image = turn.image {
+        for image in turn.images {
             input.append(["type": "image", "url": "data:image/jpeg;base64," + image.base64EncodedString()])
         }
         input.append(["type": "text", "text": turn.text])
-        sent += turn.text.count + (turn.image == nil ? 0 : 6_000)
+        sent += turn.text.count + turn.pictureSize
         let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
         current = continuation
         running = true

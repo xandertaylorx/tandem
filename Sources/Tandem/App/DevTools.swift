@@ -1,12 +1,14 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import TandemCore
 
 /// Command-line helpers for development:
 ///   --observe            print the screen map and how long it took to read
 ///   --ask "request"      run one request and print what happened; add --trace to see the model's side
-///                        --in <app> to bring an app forward first,
+///                        --stay <secs> to leave drawings up, --in <app> to bring an app forward first,
 ///                        or --panel to show the window. Approvals are always declined
+///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
 ///   --draw-demo [secs]   draw one of everything
 ///   --ui-shots <folder>  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
@@ -56,6 +58,7 @@ enum DevTools {
                 for e in a.log.dropFirst(shown) { print("•", e.text) }
                 print(a.isError ? "ERROR:" : "REPLY:", a.message)
                 if let t = a.timing { print("screen \(t.screen) ms, first word \(t.firstWord) ms, first action \(t.firstAction) ms, total \(t.total) ms") }
+                if let i = args.firstIndex(of: "--stay"), let s = value(i + 1).flatMap(Double.init) { try? await Task.sleep(for: .seconds(s)) }
                 exit(a.isError ? 1 : 0)
             }
         case "--draw-demo":
@@ -71,6 +74,27 @@ enum DevTools {
             o.line((0..<40).map { CGPoint(x: b.minX + 300 + CGFloat($0) * 18, y: b.minY + 760 + sin(CGFloat($0) / 3) * 30) })
             o.movePointer(CGPoint(x: b.minX + 720, y: b.minY + 300), 0)
             Task { try? await Task.sleep(for: .seconds(value(1).flatMap(Double.init) ?? 8)); exit(0) }
+        case "--listen":
+            Task {
+                let v = app.voice, t0 = CFAbsoluteTimeGetCurrent()
+                func ms() -> Int { Int((CFAbsoluteTimeGetCurrent() - t0) * 1000) }
+                var loudest: Float = 0, file: AVAudioFile?
+                if let path = value(2) { file = try? AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: Microphone.format.settings) }
+                v.onAudio = { try? file?.write(from: $0) }
+                v.onUtterance = { print("[\(ms()) ms] SENT: \($0)") }
+                await v.start()
+                print("listening \(v.listening) to \(Microphone.name)")
+                let end = t0 + (value(1).flatMap(Double.init) ?? 10)
+                var shown = ""
+                while CFAbsoluteTimeGetCurrent() < end {
+                    loudest = max(loudest, v.level)
+                    if v.partial != shown { shown = v.partial; print("[\(ms()) ms] hearing: \(shown)") }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                print("loudest \(loudest)  problem \(v.problem ?? "none")")
+                v.stop()
+                exit(0)
+            }
         case "--ui-shots":
             guard let dir = value(1) else { return false }
             Task {

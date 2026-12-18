@@ -41,7 +41,7 @@ final class Agent: ObservableObject {
     init(settings: Settings) {
         self.settings = settings
         actuator = Actuator(ax: observer.ax)
-        overlay = Overlay(ax: observer.ax)
+        overlay = Overlay(ax: observer.ax, stream: observer.stream)
         actuator.showPointer = { [weak self] in self?.overlay.movePointer($0, $1) }
         input.onStop = { [weak self] in self?.stop() }
         input.onPointer = { [weak self] in self?.overlay.pointerMoved() }
@@ -114,6 +114,7 @@ final class Agent: ObservableObject {
         steer = []
         phase = .thinking
         input.active = true
+        observer.stream.recording = settings.pictures != .never
         task = Task {
             do { try await run(text) } catch is CancellationError {} catch {
                 if id == runID { isError = true; message = error.localizedDescription }
@@ -125,6 +126,7 @@ final class Agent: ObservableObject {
     private func finish() {
         phase = .idle
         input.active = false
+        observer.stream.recording = false
         overlay.model.working = nil
         if timing != nil { timing!.total = elapsed() }
         task = nil
@@ -151,6 +153,12 @@ final class Agent: ObservableObject {
 
     // MARK: The loop
 
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE d MMM yyyy HH:mm:ss"
+        return f
+    }()
+
     private enum Next { case proceed, look, finished }
 
     private func run(_ request: String) async throws {
@@ -161,10 +169,18 @@ final class Agent: ObservableObject {
         try await prepare()
         var note = "USER: \(request)", goal = request
         var wantPicture = settings.pictures == .always, readText = false
+        // What to show the model next: how far back to go, and in how many frames.
+        var since = CFAbsoluteTimeGetCurrent(), burst = false, watched = false
+        var steps = 0
+        /// Once it has asked to see an app, it gets to see it until it moves to another.
+        var eyesOn = ""
         var recent: [String] = [], actions: [String] = [], silent = 0
 
-        for step in 0..<120 {
+        for step in 0... {
             try Task.checkCancellation()
+            // Waiting for something to happen is not getting lost.
+            if !watched { steps += 1 }
+            if steps > 300 { break }
             phase = .thinking
             let t = CFAbsoluteTimeGetCurrent()
             var now = await observer.observe(forceText: readText)
@@ -173,12 +189,25 @@ final class Agent: ObservableObject {
             if now.isPrivate {
                 throw ProviderError("\(now.map.app) is on the private list, so Tandem will not look at it or use it.")
             }
+            let looked = CFAbsoluteTimeGetCurrent()
             overlay.model.working = settings.guide ? nil : now.map.display
             guard let provider else { return }
 
-            let picture = settings.pictures != .never && seesImages && (wantPicture || now.usedRecognition)
-            let jpeg = picture ? observer.stream.jpeg(size: now.map.size) : nil
-            if wantPicture, jpeg == nil, settings.pictures != .always { note += "\nNo picture is available; the text on the screen was read instead." }
+            if wantPicture, settings.pictures == .automatic { eyesOn = now.map.bundleID }
+            if eyesOn == now.map.bundleID, !eyesOn.isEmpty { now.needsEyes = true }
+            let picture = settings.pictures != .never && seesImages && (wantPicture || watched || now.needsEyes)
+            var images: [Data] = []
+            if picture, let current = observer.stream.jpeg(size: now.map.size) {
+                let local = settings.provider.isLocal
+                images = observer.stream.frames(since: since, limit: burst ? (local ? 3 : 6) : (local ? 1 : 3)) + [current]
+                if images.count > 1 { note += String(format: "\nPICTURES: %d, from the last %.1f seconds.", images.count, CFAbsoluteTimeGetCurrent() - since) }
+                if now.needsEyes { note += "\nWhat you see in the picture has no number. Point at it with x,y,w,h from the last picture." }
+            }
+            if wantPicture, images.isEmpty, settings.pictures != .always { note += "\nNo picture is available; the text on the screen was read instead." }
+            since = CFAbsoluteTimeGetCurrent()
+            now.seen = images.isEmpty ? nil : since
+            burst = false
+            watched = false
             let map = await provider.takeForgotten() ? now.map.describe() : now.map.describe(since: lastMap)
             lastMap = now.map
             // Repeating an action is only a problem when the screen did not change in between.
@@ -187,15 +216,22 @@ final class Agent: ObservableObject {
             readText = false
 
             var parser = CommandStream(), notes: [String] = [], next = Next.proceed, acted = 0, moved = false
-            trace?("\n>>> \(note)\n\(map)\n<<< ")
-            let stream = try await provider.stream(Turn(text: note + "\n" + map, image: jpeg))
+            trace?("\n>>> \(note)\n[\(images.count) pictures, \(images.reduce(0) { $0 + $1.count } / 1024) KB]\n\(map)\n<<< ")
+            let asked = CFAbsoluteTimeGetCurrent()
+            var heard = 0.0
+            let stream = try await provider.stream(Turn(text: "\(note)\nTIME \(Self.clock.string(from: Date()))\n\(map)", images: images))
 
             func take(_ commands: [Command]) async throws {
                 for c in commands where next == .proceed {
                     try Task.checkCancellation()
                     if !steer.isEmpty { next = .look; return }
                     if timing?.firstAction == 0 { timing?.firstAction = elapsed() }
-                    if c == .look { wantPicture = true; readText = true }
+                    switch c {
+                    // A burst starts now; anything earlier would only distract from it.
+                    case .look(let s): wantPicture = true; readText = s == 0; if s > 0 { burst = true; since = CFAbsoluteTimeGetCurrent() }
+                    case .watch: watched = true
+                    default: break
+                    }
                     acted += 1
                     if c.controlsMac { moved = true }
                     next = await execute(c, now, &notes)
@@ -204,12 +240,16 @@ final class Agent: ObservableObject {
             }
             for try await delta in stream {
                 if timing?.firstWord == 0 { timing?.firstWord = elapsed() }
+                if heard == 0 { heard = CFAbsoluteTimeGetCurrent() }
                 trace?(delta)
                 try await take(parser.feed(delta))
                 if next != .proceed { break }
             }
+            let answered = CFAbsoluteTimeGetCurrent()
             if next == .proceed { try await take(parser.finish()) } else { await provider.cancel() }
             try Task.checkCancellation()
+            trace?(String(format: "\n[ms: look %.0f, prepare %.0f, first word %.0f, rest %.0f, act %.0f]", (looked - t) * 1000, (asked - looked) * 1000,
+                          (heard - asked) * 1000, (answered - heard) * 1000, (CFAbsoluteTimeGetCurrent() - answered) * 1000))
 
             if !steer.isEmpty {
                 goal += "; " + steer.joined(separator: "; ")
@@ -234,13 +274,14 @@ final class Agent: ObservableObject {
             if actions.last?.hasPrefix("click") == true, actions.suffix(5).count == 5, Set(actions.suffix(5)).count == 1 {
                 throw ProviderError("Stopped: the same control was clicked five times in a row.")
             }
-            await observer.stream.settle()
+            // Something that never stops moving would only be seen late.
+            if !watched, !burst { await observer.stream.settle(limit: now.needsEyes ? 0.35 : 0.8) }
             // Small models lose track of multi-step work without a reminder of what is already done.
-            let steps = log.filter { !$0.failed }.suffix(12).map(\.text).joined(separator: "; ")
-            note = (notes + ["TASK: \(goal)", steps.isEmpty ? "" : "ALREADY DONE, do not repeat: \(steps)",
+            let done = log.filter { !$0.failed }.suffix(12).map(\.text).joined(separator: "; ")
+            note = (notes + ["TASK: \(goal)", done.isEmpty ? "" : "ALREADY DONE, do not repeat: \(done)",
                              "Continue with the next step, or say done."]).filter { !$0.isEmpty }.joined(separator: "\n")
         }
-        throw ProviderError("Stopped after 120 steps without finishing.")
+        throw ProviderError("Stopped after 300 steps without finishing.")
     }
 
     private func perform(_ action: Instant.Action) async -> Bool {
@@ -298,19 +339,44 @@ final class Agent: ObservableObject {
             if !settings.memory.contains(s) { settings.memory.append(s) }
             log.append(Entry(text: c.summary))
             return .proceed
-        case .look: return .look
+        case .look(let s):
+            if s > 0 { phase = .watching; try? await Task.sleep(for: .seconds(s)) }
+            return .look
         case .wait(let s): try? await Task.sleep(for: .seconds(s)); return .look
         case .display(let n):
             if !observer.choose(display: n) { notes.append("There is no display \(n).") }
             return .look
-        case .watch(let s):
+        case .watch(let s, let pace):
             phase = .watching
-            await observer.stream.settle()
-            let changed = await observer.stream.waitForChange(limit: s)
-            while input.busy, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+            let start = CFAbsoluteTimeGetCurrent()
+            // Let what Tandem just did finish appearing, and never ask faster than answers are useful.
+            let before = observer.stream.changeCount
+            try? await Task.sleep(for: .seconds(max(pace, 0.12)))
+            let left = s - (CFAbsoluteTimeGetCurrent() - start)
+            var changed = observer.stream.changeCount != before
+            if !changed { changed = await observer.stream.waitForChange(limit: max(left, 0)) }
+            // Let them finish what they are doing, but they may well be working while this waits.
+            for _ in 0..<30 where input.busy && !Task.isCancelled && steer.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             notes.append(changed ? "The screen changed." : "Nothing changed while watching.")
             return .look
         case .clear: overlay.clear(); return .proceed
+        case .big(let s): overlay.big(s, in: stage(now)); return .proceed
+        case .pin(let name, let place, let s): overlay.pin(name, place, s, in: stage(now)); return .proceed
+        case .pause(let s): try? await Task.sleep(for: .seconds(s)); return .proceed
+        case .count(let beats):
+            phase = .watching
+            for b in beats where !Task.isCancelled && steer.isEmpty {
+                overlay.big(b, in: stage(now))
+                try? await Task.sleep(for: .milliseconds(650))
+            }
+            return .proceed
+        case .pick(let options):
+            let choice = options.randomElement()!
+            overlay.big(choice, in: stage(now), hold: 3)
+            notes.append("PICKED: \(choice)")
+            return .proceed
+        case .timer(let s, let name): overlay.timer(s, name, in: stage(now)); return .proceed
+        case .pen(let w): overlay.width = w; return .proceed
         case .color(let a, let b):
             if !overlay.color(a, b) { notes.append("Unknown colour \(a).") }
             return .proceed
@@ -323,7 +389,7 @@ final class Agent: ObservableObject {
             if case .point = target, kind != .note, kind != .write { r = r.insetBy(dx: -22, dy: -22) }
             var anchor: Int?
             if case .element(let id) = target { anchor = id }
-            overlay.add(kind, at: r, anchor: anchor, text: text)
+            overlay.add(kind, at: r, anchor: anchor, text: text, seen: now.seen)
             return .proceed
         default: break
         }
@@ -373,9 +439,24 @@ final class Agent: ObservableObject {
         return .proceed
     }
 
+    /// Where pinned cards and big text go: the window in use, or the whole display.
+    private func stage(_ now: Observation) -> CGRect {
+        (Displays.frontWindow(observer.target?.processIdentifier ?? now.pid) ?? now.windowFrame)?.intersection(now.map.display) ?? now.map.display
+    }
+
     private func act(_ c: Command, _ now: Observation, _ pid: pid_t, _ focus: AXReader.Focus) async -> Outcome {
         switch c {
         case .click(let t, let kind):
+            var t = t
+            // Aim at where it has got to, not where it was in the picture.
+            if now.needsEyes, let seen = now.seen, let f = await actuator.locate(t, in: now.map) {
+                var isPlace = true
+                if case .element = t { isPlace = false }
+                let box = f.width < 24 ? CGRect(x: f.midX - 22, y: f.midY - 22, width: 44, height: 44) : f
+                if isPlace, let there = await observer.stream.follow(box, since: seen)?.rect, hypot(there.midX - f.midX, there.midY - f.midY) > 8 {
+                    t = .point(now.map.toModel(CGPoint(x: there.midX, y: there.midY)))
+                }
+            }
             let r = await actuator.click(t, kind, in: now.map)
             if r == .ok { await observer.stream.settle(quiet: 0.04, limit: 0.25) }
             return r
@@ -395,12 +476,22 @@ final class Agent: ObservableObject {
         case .url(let text):
             guard let url = Safety.safeURL(text) else { return .failed("only web links can be opened") }
             NSWorkspace.shared.open(url)
-            await observer.stream.settle(quiet: 0.25, limit: 3)
+            await observer.stream.settle(quiet: 0.2, limit: 1)
+            // Sites fill themselves in after the window stops moving, so ask the page itself.
+            let start = CFAbsoluteTimeGetCurrent()
+            while CFAbsoluteTimeGetCurrent() - start < 6, !Task.isCancelled, let app = observer.target {
+                if await observer.ax.pageReady(pid: app.processIdentifier) == true { break }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            await observer.stream.settle(quiet: 0.1, limit: 0.5)
             return .ok
         case .menu(let path): return await actuator.menu(path, pid: pid)
         case .key(let k):
             guard await keyboardReady() else { return .failed("the keyboard was busy") }
             return await actuator.key(k)
+        case .hold(let k, let s):
+            guard await keyboardReady() else { return .failed("the keyboard was busy") }
+            return await actuator.hold(k, s) { [weak self] in self?.mayType(pid) ?? false }
         case .type(let s):
             if focus.secure || IsSecureEventInputEnabled() { return .failed("that is a password field; ask the user to fill it in") }
             guard await keyboardReady() else { return .failed("the keyboard was busy") }

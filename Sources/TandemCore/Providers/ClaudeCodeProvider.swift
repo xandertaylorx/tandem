@@ -46,7 +46,7 @@ public actor ClaudeCodeProvider: ModelProvider {
             try start()
         }
         var content: [[String: Any]] = []
-        if let image = turn.image {
+        for image in turn.images {
             content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg",
                                                          "data": image.base64EncodedString()]])
         }
@@ -54,7 +54,7 @@ public actor ClaudeCodeProvider: ModelProvider {
         let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
         current = continuation
         sawText = false
-        sent += turn.text.count + (turn.image == nil ? 0 : 6_000)
+        sent += turn.text.count + turn.pictureSize
         process?.send(["type": "user", "message": ["role": "user", "content": content]])
         return stream
     }

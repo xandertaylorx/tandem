@@ -7,6 +7,10 @@ struct Observation: Sendable {
     /// The app is on the private list: nothing was read and nothing may be done to it.
     var isPrivate = false
     var usedRecognition = false
+    /// The app says too little about itself to be used without seeing it.
+    var needsEyes = false
+    /// When the picture the model is answering about was taken.
+    var seen: CFAbsoluteTime?
     var windowFrame: CGRect?
 }
 
@@ -113,9 +117,12 @@ final class Observer {
         var elements = r.elements, used = false
         // Canvas apps, games and remote desktops say almost nothing through Accessibility.
         let readable = elements.filter { !$0.label.isEmpty }.count
-        if forceText || readable < 12, let pixels = stream.frame() {
+        // Only ever the window in front. Reading the whole display would pick up whatever else is open.
+        let area = chosenDisplay == nil ? (r.windowFrame ?? windowFrame) : bounds
+        let bare = forceText || readable < 12
+        stream.area = area
+        if bare, let area, let pixels = stream.frame() {
             used = true
-            let area = chosenDisplay == nil ? (r.windowFrame ?? windowFrame ?? bounds) : bounds
             for t in await TextReader.read(pixels, display: bounds).prefix(250) where area.intersects(t.frame) {
                 let c = CGPoint(x: t.frame.midX, y: t.frame.midY)
                 let known = elements.contains { $0.frame.contains(c) && $0.frame.height < 80 && $0.label.contains(t.text) }
@@ -125,10 +132,10 @@ final class Observer {
         return Observation(map: ScreenMap(app: app.localizedName ?? "", bundleID: bundle, window: r.window, display: bounds,
                                           size: size, elements: elements, menus: r.menus, displayCount: count,
                                           truncated: r.truncated),
-                           pid: pid, usedRecognition: used, windowFrame: r.windowFrame ?? windowFrame)
+                           pid: pid, usedRecognition: used, needsEyes: readable < 12, windowFrame: r.windowFrame ?? windowFrame)
     }
 
-    static func modelSize(_ b: CGRect) -> CGSize {
+    nonisolated static func modelSize(_ b: CGRect) -> CGSize {
         let scale = min(1, 1280 / max(b.width, b.height))
         return CGSize(width: (b.width * scale).rounded(), height: (b.height * scale).rounded())
     }
