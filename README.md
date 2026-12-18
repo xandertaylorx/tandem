@@ -1,5 +1,7 @@
 # Tandem
 
+**[See it in action](https://xandertaylorx.github.io/tandem/)**
+
 Ask your Mac to do something, by typing or talking, and watch it happen. Tandem reads the screen live, clicks and types for you, and draws on the screen to show you how. It is a native macOS app, works with the model you already have, and is free under the MIT license.
 
 It is an independent, open-source take on the idea behind ChatGPT's Skydive. It is not affiliated with or endorsed by OpenAI or Anthropic.
@@ -24,7 +26,7 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 
 - **Controls apps**: click, type, fill in fields, drag, scroll, use menus and shortcuts, open apps and websites, across several displays.
 - **Draws on the screen**: circles, boxes, arrows, highlights, notes, handwriting and freehand lines, in any color. Drawings follow the control they point at when you scroll. Hover one and click × to remove it.
-- **Teaches**: turn on "Show me how instead of doing it" and it points out each step, then waits for you to do it.
+- **Teaches**: turn on "Show me how instead" under ⋯ and it points out each step, then waits for you to do it.
 - **Talks**: press ⌘D and speak. Speech is recognized on your Mac. Simple commands run as you finish saying them.
 - **Takes corrections**: type or speak while it works and it changes course.
 - **Remembers**: standing instructions, plus anything you ask it to remember.
@@ -77,7 +79,7 @@ Drag the panel to the top left, center or right.
 
 ## You stay in charge
 
-![Tandem asking before it clicks Delete](docs/approval.png)
+![Tandem asking before it clicks Send](docs/approval.png)
 
 - **You always win.** Move the mouse or type and Tandem pauses, then looks again before going on.
 - **It asks first** before sending, deleting, paying, granting access, or running a command in a terminal. The app checks this itself against the real control, so a model cannot skip it. It goes by the names of controls, so an unlabeled or unusually named button can get past it.

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tandem: a second cursor for your Mac</title>
+<meta name="description" content="Ask your Mac to do something and watch it happen. Tandem clicks, types and draws on your screen, using the Claude, ChatGPT or local model you already have. Free and open source.">
+<link rel="canonical" href="https://xandertaylorx.github.io/tandem/">
+<meta property="og:title" content="Tandem: a second cursor for your Mac">
+<meta property="og:description" content="It clicks, types and draws on your screen, using the model you already have. Free and open source.">
+<meta property="og:image" content="https://xandertaylorx.github.io/tandem/og.jpg">
+<meta property="og:url" content="https://xandertaylorx.github.io/tandem/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#fdfcfc">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141312'/%3E%3Cpath d='M15 5v15.500l3.700-3.600 2.400 5.600 2.700-1.200-2.400-5.400h5z' fill='%23fff'/%3E%3Cpath d='M7 11v14l3.300-3.200 2.200 5 2.400-1-2.100-4.900h4.500z' fill='%23ffc233'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono&family=Host+Grotesk:wght@300..600&family=Reenie+Beanie&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="cur" viewBox="0 0 13 20"><path d="M1 1v15.200l3.700-3.500 2.500 5.900 2.600-1.100-2.500-5.800h4.900z"/></symbol>
+  <symbol id="mic" viewBox="0 0 16 16"><path d="M8 1.500a2 2 0 0 0-2 2v4a2 2 0 0 0 4 0v-4a2 2 0 0 0-2-2zM3.700 7.300a4.300 4.300 0 0 0 8.600 0M8 11.600v2.600" fill="none" stroke="currentColor" stroke-width="1.200" stroke-linecap="round"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#main" aria-label="Tandem, top of page"><span class="mark" aria-hidden="true"><svg><use href="#cur"/></svg><svg><use href="#cur"/></svg></span>Tandem</a>
+    <nav aria-label="Sections">
+      <a href="#models">Models</a><a href="#how">How it works</a><a href="#control">Control</a>
+    </nav>
+    <div class="actions"><a class="pill light" href="https://github.com/xandertaylorx/tandem">GitHub</a><a class="pill" href="#install">Install</a></div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <h1>A second cursor<br>for your Mac</h1>
+    <div class="lede">
+      <p>Say what you want done. Tandem reads the screen, then clicks, types and draws right beside you, using the Claude, ChatGPT or local model you already have.</p>
+    </div>
+    <div class="cta"><a class="pill big" href="#install">Install Tandem</a><a class="pill light big" href="https://github.com/xandertaylorx/tandem">View source</a></div>
+  </section>
+
+  <section class="wrap" aria-label="See what it does">
+    <div class="stage">
+      <div class="tabs" role="tablist" aria-label="Examples">
+        <button role="tab" id="t-do" aria-controls="scene" aria-selected="true">Does it</button>
+        <button role="tab" id="t-show" aria-controls="scene" aria-selected="false" tabindex="-1">Shows you</button>
+        <button role="tab" id="t-talk" aria-controls="scene" aria-selected="false" tabindex="-1">Listens</button>
+      </div>
+      <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-do">
+        <div class="panel" id="panel" aria-hidden="true">
+          <div class="bar"><svg class="c"><use href="#cur"/></svg><span id="ptext" class="hint">What should I do?</span><span class="dots">•••</span><span class="round" id="pbtn"><svg><use href="#mic"/></svg></span></div>
+          <div class="more" id="pmore"><div><p id="pq"></p><span class="pill sm" id="yes">Go ahead</span><span class="pill sm soft">Don’t</span></div></div>
+        </div>
+
+        <div class="win" data-scene="do" aria-hidden="true">
+          <div class="title"><i></i><i></i><i></i><b>Mail</b></div>
+          <div class="mail">
+            <div class="from"><span class="av">M</span><div><b>Maya Lindqvist</b><small>Thursday?</small></div><span class="btn" id="reply">Reply</span></div>
+            <p>Are you free Thursday at 10 to go over the launch plan? Happy to come to you.</p>
+            <div class="compose" id="compose"><span id="typed"></span><span class="btn dark" id="send">Send</span></div>
+          </div>
+        </div>
+
+        <div class="win" data-scene="show" aria-hidden="true" hidden>
+          <div class="title"><i></i><i></i><i></i><b>Budget</b></div>
+          <table>
+            <tr><th>Month</th><th>Planned</th><th>Spent</th></tr>
+            <tr><td>August</td><td>$1,800</td><td>$1,722</td></tr>
+            <tr><td>September</td><td>$1,800</td><td>$1,795</td></tr>
+            <tr><td>October</td><td>$1,800</td><td><span id="over">$2,040</span></td></tr>
+            <tr><td>November</td><td>$1,800</td><td>$1,690</td></tr>
+            <tr><td>December</td><td>$2,200</td><td>$1,310</td></tr>
+          </table>
+        </div>
+
+        <div class="win" data-scene="talk" aria-hidden="true" hidden>
+          <div class="title"><i></i><i></i><i></i><b>Invoice 118</b></div>
+          <div class="doc"><div id="scroll">
+            <h4>Studio Norr</h4><p>Invoice 118, due 9 January</p>
+            <dl><dt>Brand identity</dt><dd>$3,200</dd><dt>Website design</dt><dd>$4,600</dd><dt>Photography</dt><dd>$1,150</dd><dt>Illustration</dt><dd>$900</dd><dt>Print setup</dt><dd>$340</dd><dt>Subtotal</dt><dd>$10,190</dd><dt>Tax</dt><dd>$1,019</dd></dl>
+            <p class="total"><span id="total">Total $11,209</span></p>
+          </div></div>
+        </div>
+
+        <svg class="ink" id="ink" aria-hidden="true"></svg>
+        <span class="hand" id="hand" aria-hidden="true"></span>
+        <svg class="cursor you" id="you" aria-hidden="true"><use href="#cur"/></svg>
+        <svg class="cursor it" id="it" aria-hidden="true"><use href="#cur"/></svg>
+        <p class="sr" id="desc"></p>
+      </div>
+      <div class="under"><span>An illustration of the app, not a recording.</span><button class="pill light" id="replay">Replay</button></div>
+    </div>
+  </section>
+
+  <div class="frame wrap">
+    <section id="models" class="sect">
+      <div class="head"><h2>Bring the model<br>you already have</h2><p>Tandem runs the official Claude Code or Codex program you’ve signed in to, so it never sees your login. Subscriptions start on their quickest model, and you can switch at any time.</p></div>
+      <ul class="cells">
+        <li><b>Claude</b><span>Your subscription, starting with Haiku</span></li>
+        <li><b>ChatGPT</b><span>Your subscription, on its quickest GPT</span></li>
+        <li><b>Ollama</b><span>Any installed model, fully on your Mac</span></li>
+        <li><b>LM Studio</b><span>Or vLLM, or llama.cpp</span></li>
+        <li><b>Anthropic API</b><span>Your key, kept in Keychain</span></li>
+        <li><b>OpenAI API</b><span>Your key, kept in Keychain</span></li>
+        <li><b>OpenRouter</b><span>One key, many models</span></li>
+        <li><b>Gemini</b><span>Or anything OpenAI-compatible</span></li>
+      </ul>
+    </section>
+
+    <section id="how" class="sect">
+      <div class="head"><h2>It reads the screen<br>instead of photographing it</h2><p>macOS already knows every button and field in the app in front. Tandem reads that list directly, watches a live feed for changes, and sends a picture only when the list isn’t enough.</p></div>
+      <div class="read">
+        <div class="card calc-card">
+          <div class="calc" aria-hidden="true"><output>84</output><div id="keys"></div></div>
+          <p class="cap"><b>What you see</b>Point at a key to find its line.</p>
+        </div>
+        <div class="card map-card">
+          <pre id="map" aria-label="Example of the list a model receives for Calculator"></pre>
+          <p class="cap"><b>What the model gets</b>A few words for each control. Later turns send only what changed.</p>
+        </div>
+      </div>
+      <div class="three">
+        <div><h3>Acts as the model writes</h3><p>The reply is one command per line, and each runs as soon as its line arrives.</p></div>
+        <div><h3>Presses controls directly</h3><p>Where an app allows it, buttons are pressed without moving your pointer.</p></div>
+        <div><h3>Skips the model when it can</h3><p>“Scroll down”, “open Notes” and “click Save” run on your Mac straight away.</p></div>
+      </div>
+    </section>
+
+    <section class="sect times" aria-labelledby="timing">
+      <h2 id="timing">Fast enough to keep up</h2>
+      <dl>
+        <div><dt>Read the whole window</dt><dd>19<small> to </small>77<small> ms</small></dd></div>
+        <div><dt>“save”, with no model</dt><dd>54<small> ms</small></dd></div>
+        <div><dt>“click 7”, with no model</dt><dd>458<small> ms</small></dd></div>
+        <div><dt>“circle the Multiply button”, with a 4B model on Ollama</dt><dd>1.9<small> s</small></dd></div>
+      </dl>
+      <p class="fine">Single runs on an M1 Pro with 16 GB, in Calculator and TextEdit.</p>
+    </section>
+
+    <section id="control" class="sect">
+      <div class="head"><h2>You keep the controls</h2><p>The app checks each action against the real button, not the model’s word for it. It goes by button names, so an unlabeled one can slip through. Stay close when it matters.</p></div>
+      <div class="sky ask"><div class="panel open still">
+        <div class="bar"><svg class="c" aria-hidden="true"><use href="#cur"/></svg><span class="hint">Waiting for you</span><span class="dots" aria-hidden="true">•••</span><span class="round on" aria-hidden="true"><i></i></span></div>
+        <div class="more"><div><p>Click “Delete” in Finder?</p><span class="pill sm">Go ahead</span><span class="pill sm soft">Don’t</span></div></div>
+      </div></div>
+      <div class="three">
+        <div><h3>It asks first</h3><p>Before sending, deleting, paying, granting access or running a command in a terminal.</p></div>
+        <div><h3>You always win</h3><p>Move the mouse or type and it pauses, then looks again. Press Esc twice to stop it.</p></div>
+        <div><h3>Some things are off limits</h3><p>Password managers and system permission dialogs are never read or touched. Add your own private apps too.</p></div>
+      </div>
+    </section>
+
+    <section id="install" class="sect">
+      <div class="head"><h2>Free, and yours to change</h2><p>MIT licensed and written in Swift, with no dependencies and no analytics. You need macOS 14 and Xcode 16 or later. There’s no prebuilt download yet, so you build it with one script.</p></div>
+      <div class="code"><pre id="cmd">git clone https://github.com/xandertaylorx/tandem.git
+cd tandem
+./scripts/build-app.sh
+open dist/Tandem.app</pre><button class="pill light" id="copy">Copy</button></div>
+      <div class="three keys">
+        <div><kbd>⌃ Space</kbd><p>Open or close Tandem</p></div>
+        <div><kbd>⌘ D</kbd><p>Talk instead of type</p></div>
+        <div><kbd>Esc Esc</kbd><p>Stop what it’s doing</p></div>
+      </div>
+      <p class="fine">This is an early version. The Claude and ChatGPT connections pass tests against stand-ins but haven’t yet been through a full task, voice hasn’t been tried with a live microphone, and small local models are only good for single steps.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="wrap">
+  <p>Tandem is an independent project inspired by ChatGPT’s Skydive. It isn’t affiliated with OpenAI or Anthropic.</p>
+  <nav aria-label="Project"><a href="https://github.com/xandertaylorx/tandem">GitHub</a><a href="https://github.com/xandertaylorx/tandem/issues">Report a problem</a><a href="https://github.com/xandertaylorx/tandem/blob/main/LICENSE">MIT license</a></nav>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

@@ -15,7 +15,7 @@ struct SettingsView: View {
             MemorySettings(settings: settings).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
             PermissionSettings(settings: settings).tabItem { Label("Permissions", systemImage: "lock.shield") }.tag("permissions")
         }
-        .frame(width: 560, height: 480)
+        .frame(width: 500, height: 420)
     }
 }
 
@@ -36,29 +36,29 @@ struct ModelSettings: View {
         Form {
             Section {
                 Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }
-                Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Section {
                 if available.isEmpty {
                     TextField("Model", text: binding(\.models), prompt: Text(kind.defaultModel.isEmpty ? "Provider default" : kind.defaultModel))
                 } else { ModelPicker(settings: settings) }
                 if kind.needsKey || kind == .local {
                     SecureField(kind == .local ? "API key (if it has one)" : "API key", text: $key)
-                        .onSubmit(saveKey)
+                        .onSubmit { saveKey(); Task { await check() } }
                 }
                 if ![.claudeSubscription, .chatgptSubscription].contains(kind) {
                     TextField("Address", text: binding(\.urls), prompt: Text(kind.defaultURL))
                 }
                 if [.chatgptSubscription, .openai, .anthropic].contains(kind) {
-                    Toggle("Faster responses (uses your allowance or credits quicker)", isOn: $settings.fast)
+                    Toggle("Faster responses, at a higher cost", isOn: $settings.fast)
                 }
-            }
-            Section {
-                HStack {
-                    Button("Check connection") { saveKey(); Task { await check() } }.disabled(checking)
-                    if checking { ProgressView().controlSize(.small) }
-                    Text(status).foregroundStyle(failed ? .red : .secondary).fixedSize(horizontal: false, vertical: true)
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(explanation).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        Text(checking ? "Checking…" : status).foregroundStyle(failed && !checking ? .red : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if failed && !checking { Button("Try again") { saveKey(); Task { await check() } }.buttonStyle(.link) }
+                    }
                 }
+                .multilineTextAlignment(.leading).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)
@@ -69,9 +69,9 @@ struct ModelSettings: View {
 
     private var explanation: String {
         switch kind {
-        case .claudeSubscription: return "Runs the Claude Code program on this Mac with your own sign-in. If you are not signed in, run “claude auth login” in Terminal."
-        case .chatgptSubscription: return "Uses Codex with your own ChatGPT sign-in. The copy inside the ChatGPT app is found automatically."
-        case .ollama: return "Runs on this Mac. Nothing leaves it. Models that can see images do better in apps that are mostly pictures."
+        case .claudeSubscription: return "Runs your own Claude Code. To sign in, run “claude auth login” in Terminal."
+        case .chatgptSubscription: return "Runs Codex, including the copy inside the ChatGPT app, with your own sign-in."
+        case .ollama: return "Runs on this Mac. Nothing leaves it."
         case .local: return "Any local server that speaks the OpenAI format, such as LM Studio, vLLM or llama.cpp."
         case .anthropic, .openai: return "Billed to your API account. The key is kept in your Keychain."
         case .compatible: return "Any service that speaks the OpenAI format. For Gemini, use https://generativelanguage.googleapis.com/v1beta/openai"
@@ -139,13 +139,13 @@ struct BehaviorSettings: View {
                 Picker("Send pictures of the screen", selection: $settings.pictures) {
                     Text("When needed").tag(PictureMode.automatic); Text("Every step").tag(PictureMode.always); Text("Never").tag(PictureMode.never)
                 }
-                Toggle("Show me how instead of doing it", isOn: $settings.guide)
                 Toggle("Read replies aloud", isOn: $settings.speak)
             }
             Section {
                 Toggle("Ask before every action", isOn: $settings.confirmAll)
+            } footer: {
                 Text("Tandem always asks before sending, deleting, paying, granting access or running a command.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)

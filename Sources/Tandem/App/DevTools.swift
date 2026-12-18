@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TandemCore
 
 /// Command-line helpers for development:
@@ -7,6 +8,7 @@ import TandemCore
 ///                        --in <app> to bring an app forward first,
 ///                        or --panel to show the window. Approvals are always declined
 ///   --draw-demo [secs]   draw one of everything
+///   --ui-shots <folder>  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
 enum DevTools {
     static func run(_ args: [String], _ app: AppDelegate) -> Bool {
@@ -69,6 +71,39 @@ enum DevTools {
             o.line((0..<40).map { CGPoint(x: b.minX + 300 + CGFloat($0) * 18, y: b.minY + 760 + sin(CGFloat($0) / 3) * 30) })
             o.movePointer(CGPoint(x: b.minX + 720, y: b.minY + 300), 0)
             Task { try? await Task.sleep(for: .seconds(value(1).flatMap(Double.init) ?? 8)); exit(0) }
+        case "--ui-shots":
+            guard let dir = value(1) else { return false }
+            Task {
+                let a = app.agent
+                @MainActor func save(_ view: NSView, _ name: String) {
+                    view.layoutSubtreeIfNeeded()
+                    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+                }
+                for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    NSApp.appearance = NSAppearance(named: appearance)
+                    for state in ["idle", "working", "answer", "approval", "error"] {
+                        a.phase = state == "working" ? .acting : state == "approval" ? .approval : .idle
+                        a.log = state == "working" ? [Agent.Entry(text: "Clicking “New Message”")] : []
+                        a.message = state == "answer" ? "Your next meeting is at 3:00 PM with the design team. I circled it on the calendar." : state == "error" ? "Couldn’t reach Ollama. Is it running?" : ""
+                        a.isError = state == "error"
+                        a.approval = state == "approval" ? "Click “Send” in Mail?" : nil
+                        app.panel.show()
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if let v = app.panel.view { save(v, "panel-\(state)-\(look)") }
+                    }
+                    for tab in ["model", "behavior", "memory", "permissions"] {
+                        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: app.settings, tab: tab)))
+                        w.isReleasedWhenClosed = false
+                        w.orderFrontRegardless()
+                        try? await Task.sleep(for: .milliseconds(700))
+                        if let v = w.contentView?.superview { save(v, "settings-\(tab)-\(look)") }
+                        w.close()
+                    }
+                }
+                exit(0)
+            }
         default: return false
         }
         return true

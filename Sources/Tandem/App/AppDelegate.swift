@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenus() {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "person.2.fill", accessibilityDescription: "Tandem")
+        status.button?.image = NSImage(systemSymbolName: "cursorarrow.motionlines", accessibilityDescription: "Tandem")
         let menu = NSMenu()
         for (title, action, key) in [("Open Tandem", #selector(open), ""), ("New Conversation", #selector(fresh), ""),
                                      ("Settings…", #selector(preferences), ","), ("-", nil, ""),

@@ -19,7 +19,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     private let panel: Panel
     private var snapping = false
     private var dragEnd: Task<Void, Never>?
-    private static let width: CGFloat = 480
+    private static let width: CGFloat = 452
 
     init(agent: Agent, voice: Voice, settings: Settings) {
         self.agent = agent
@@ -60,6 +60,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     }
 
     var visible: Bool { panel.isVisible }
+    var view: NSView? { panel.contentView }
 
     func toggle() { if panel.isVisible, panel.isKeyWindow || !agent.running { hide() } else { show() } }
 
@@ -127,6 +128,21 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     }
 }
 
+/// Paper in light mode, ink in dark mode, and one colour that always means Tandem.
+enum Look {
+    private static func pair(_ light: NSColor, _ dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+    }
+    static let surface = pair(NSColor(red: 0.992, green: 0.988, blue: 0.988, alpha: 1), NSColor(red: 0.098, green: 0.094, blue: 0.09, alpha: 1))
+    static let text = pair(NSColor(white: 0.06, alpha: 1), NSColor(white: 0.96, alpha: 1))
+    static let quiet = pair(NSColor(white: 0.4, alpha: 1), NSColor(white: 0.66, alpha: 1))
+    static let line = pair(NSColor(white: 0, alpha: 0.09), NSColor(white: 1, alpha: 0.13))
+    static let wash = pair(NSColor(white: 0, alpha: 0.06), NSColor(white: 1, alpha: 0.1))
+    static let problem = pair(NSColor(red: 0.74, green: 0.14, blue: 0.1, alpha: 1), NSColor(red: 1, green: 0.6, blue: 0.55, alpha: 1))
+    static let cursor = pair(NSColor(red: 0.95, green: 0.6, blue: 0.05, alpha: 1), NSColor(red: 1, green: 0.76, blue: 0.2, alpha: 1))
+}
+
+/// One line. It only grows when there is an answer to read or a question to settle.
 struct PanelView: View {
     @ObservedObject var controller: PanelController
     @ObservedObject var agent: Agent
@@ -137,13 +153,12 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             bar
-            if !lines.isEmpty { detail }
+            if let p = voice.problem { note(p, Look.problem) }
+            if let a = agent.approval { question(a) } else if !outcome.isEmpty { answer }
         }
-        .background(Color(white: 0.09).opacity(0.96), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.14)))
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
-        .padding(16)
-        .environment(\.colorScheme, .dark)
+        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.16), radius: 14, y: 6))
+        .overlay(shape.strokeBorder(Look.line))
+        .padding(20)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { g in
             Color.clear.onAppear { controller.resize(g.size.height) }.onChange(of: g.size.height) { _, h in controller.resize(h) }
@@ -153,147 +168,119 @@ struct PanelView: View {
         .task(id: settings.provider) { try? await settings.loadCatalog() }
     }
 
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .circular) }
+
     private var bar: some View {
-        HStack(spacing: 10) {
-            StatusDot(phase: agent.phase, listening: voice.listening, level: voice.level)
+        HStack(spacing: 8) {
+            SecondCursor(phase: agent.phase, listening: voice.listening, level: voice.level)
             TextField("", text: $controller.draft)
-                .textFieldStyle(.plain).font(.system(size: 16)).focused($focused).onSubmit(controller.send)
+                .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(Look.text).focused($focused).onSubmit(controller.send)
                 .background(alignment: .leading) {
-                    // The system placeholder is too faint on a dark panel.
+                    // The empty field doubles as the status line.
                     if controller.draft.isEmpty {
-                        Text(prompt).font(.system(size: 16)).foregroundStyle(.white.opacity(0.62)).lineLimit(1).truncationMode(.head)
-                            .allowsHitTesting(false).accessibilityHidden(true)
+                        Text(prompt).font(.system(size: 15)).foregroundStyle(Look.quiet).lineLimit(1)
+                            .truncationMode(voice.listening ? .head : .tail).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
-                .accessibilityLabel("Request")
-            if agent.running {
-                Button(action: agent.stop) { Label("Stop", systemImage: "stop.fill").font(.system(size: 13, weight: .semibold)) }
-                    .buttonStyle(PillButton(fill: Color(red: 0.85, green: 0.22, blue: 0.2), text: .white)).help("Stop (Esc twice)")
-            }
-            Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic") }
-                .buttonStyle(IconButton(on: voice.listening)).help("Talk (⌘D)")
-                .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
+                .accessibilityLabel("Request").accessibilityHint(prompt)
             Menu {
-                Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }
-                    .pickerStyle(.inline)
+                Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
                 if !(settings.catalog[settings.provider.rawValue] ?? []).isEmpty { ModelPicker(settings: settings).pickerStyle(.menu) }
-                Toggle("Show me how instead of doing it", isOn: $settings.guide)
+                Toggle("Show me how instead", isOn: $settings.guide)
                 Divider()
                 Button("New conversation", action: agent.newConversation)
                 Button("Clear drawings") { agent.overlay.clear() }
+                Divider()
                 Button("Settings…", action: controller.openSettings)
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 26).accessibilityLabel("More")
+            } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+            if agent.running {
+                Button(action: agent.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
+                    .buttonStyle(RoundButton(solid: true)).help("Stop (Esc twice)").accessibilityLabel("Stop")
+            } else {
+                Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
+                    .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D)")
+                    .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
+            }
         }
-        .padding(.horizontal, 14).frame(height: 48)
+        .padding(.leading, 13).padding(.trailing, 9).frame(height: 48)
     }
 
     private var prompt: String {
         if voice.listening { return voice.partial.isEmpty ? "Listening…" : voice.partial }
-        if agent.running { return "Add to this, or change it" }
-        return settings.guide ? "What should I show you?" : "What should I do?"
-    }
-
-    private enum Line { case problem, approval, message, log }
-    private var lines: [Line] {
-        var l: [Line] = []
-        if voice.problem != nil { l.append(.problem) }
-        if agent.approval != nil { l.append(.approval) }
-        if !agent.message.isEmpty { l.append(.message) }
-        if !agent.log.isEmpty || agent.running || agent.timing != nil { l.append(.log) }
-        return l
-    }
-
-    private var detail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Divider().overlay(.white.opacity(0.1))
-            if let p = voice.problem { Text(p).font(.system(size: 13)).foregroundStyle(Color(red: 1, green: 0.6, blue: 0.55)) }
-            if let a = agent.approval {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(a).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button("Go ahead") { agent.decide(true) }.buttonStyle(PillButton(fill: Palette.accent, text: .black))
-                        Button("Don’t") { agent.decide(false) }.buttonStyle(PillButton(fill: .white.opacity(0.16), text: .white))
-                    }
-                }
-            }
-            if !agent.message.isEmpty {
-                ScrollView {
-                    Text(agent.message).font(.system(size: 15)).textSelection(.enabled)
-                        .foregroundStyle(agent.isError ? Color(red: 1, green: 0.6, blue: 0.55) : .white)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(agent.log.suffix(3)) { e in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: e.failed ? "exclamationmark.triangle.fill" : "checkmark").font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(e.failed ? Palette.accent : .white.opacity(0.6))
-                    Text(e.text).font(.system(size: 13)).lineLimit(1).foregroundStyle(.white.opacity(0.8))
-                }
-                .accessibilityElement(children: .combine)
-            }
-            status
-        }
-        .padding(.horizontal, 16).padding(.bottom, 13)
-    }
-
-    private var status: some View {
-        HStack {
-            Text(phaseText)
-            Spacer()
-            if let t = agent.timing, t.firstAction > 0 {
-                Text("first action \(t.firstAction) ms" + (t.total > 0 ? " · done in \(String(format: "%.1f", Double(t.total) / 1000)) s" : ""))
-                    .monospacedDigit()
-            }
-        }
-        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.62))
-    }
-
-    private var phaseText: String {
         switch agent.phase {
-        case .idle:
-            let model = settings.model.isEmpty ? settings.defaultModelName : settings.model
-            return settings.provider.title + (model.isEmpty ? "" : " · " + model)
-        case .thinking: return "Thinking"
-        case .acting: return "Working. Move the mouse to take over."
+        case .idle: return settings.guide ? "What should I show you?" : "What should I do?"
+        case .thinking: return agent.log.last?.text ?? "Thinking…"
+        case .acting: return agent.log.last?.text ?? "Working…"
         case .paused: return "Paused while you use the Mac"
         case .approval: return "Waiting for you"
-        case .watching: return "Watching the screen"
+        case .watching: return "Your turn. I’m watching."
         }
+    }
+
+    /// What to leave on show: the reply, or the last thing done if there was no reply.
+    private var outcome: String {
+        if !agent.message.isEmpty { return agent.message }
+        return agent.running ? "" : agent.log.last?.text ?? ""
+    }
+
+    private var answer: some View {
+        ScrollView {
+            note(outcome, agent.isError ? Look.problem : Look.text)
+        }
+        .frame(maxHeight: 200).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func note(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(color).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 43).padding(.trailing, 20).padding(.bottom, 16)
+    }
+
+    private func question(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Look.text).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Button("Go ahead") { agent.decide(true) }.buttonStyle(PillButton(solid: true))
+                Button("Don’t") { agent.decide(false) }.buttonStyle(PillButton(solid: false))
+            }
+        }
+        .padding(.leading, 43).padding(.trailing, 20).padding(.bottom, 16)
     }
 }
 
-struct StatusDot: View {
+/// Tandem's own cursor, sitting in the panel: still when idle, breathing while it works, swelling with your voice.
+struct SecondCursor: View {
     let phase: Agent.Phase
     let listening: Bool
     let level: Float
-    private var color: Color {
-        switch phase {
-        case .idle: return listening ? Color(red: 1, green: 0.35, blue: 0.3) : .white.opacity(0.45)
-        case .paused: return .white.opacity(0.7)
-        default: return Palette.accent
-        }
-    }
+    @Environment(\.accessibilityReduceMotion) private var still
+    private var busy: Bool { phase == .thinking || phase == .acting || phase == .watching }
     var body: some View {
-        Circle().fill(color).frame(width: 10, height: 10)
-            .overlay(Circle().stroke(color.opacity(0.5), lineWidth: 2).scaleEffect(listening ? 1.2 + CGFloat(level) : 1))
-            .frame(width: 22, height: 22).animation(.easeOut(duration: 0.1), value: level).accessibilityHidden(true)
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !busy || still)) { t in
+            let wave = busy && !still ? sin(t.date.timeIntervalSinceReferenceDate * 4) : 0
+            Image(systemName: "cursorarrow").font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Look.cursor).opacity(phase == .paused ? 0.4 : 0.85 + 0.15 * wave)
+                .scaleEffect(listening ? 1 + CGFloat(min(level, 1)) * 0.35 : 1 + 0.07 * wave)
+        }
+        .frame(width: 22, height: 22).animation(.easeOut(duration: 0.1), value: level).accessibilityHidden(true)
     }
 }
 
 struct PillButton: ButtonStyle {
-    let fill: Color, text: Color
+    let solid: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13, weight: .semibold)).foregroundStyle(text).padding(.horizontal, 13).frame(height: 28)
-            .background(fill.opacity(configuration.isPressed ? 0.7 : 1), in: Capsule()).contentShape(Capsule())
+        configuration.label.font(.system(size: 13, weight: .medium)).foregroundStyle(solid ? Look.surface : Look.text)
+            .padding(.horizontal, 14).frame(height: 30).background(solid ? Look.text : Look.wash, in: Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Capsule())
     }
 }
 
-struct IconButton: ButtonStyle {
-    let on: Bool
+struct RoundButton: ButtonStyle {
+    let solid: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 15)).foregroundStyle(on ? Color(red: 1, green: 0.4, blue: 0.35) : .white.opacity(0.85))
-            .frame(width: 28, height: 28).background(.white.opacity(configuration.isPressed ? 0.18 : 0), in: Circle()).contentShape(Circle())
+        configuration.label.foregroundStyle(solid ? Look.surface : Look.text)
+            .frame(width: 30, height: 30).background(solid ? Look.text : Look.wash, in: Circle())
+            .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Circle())
     }
 }
