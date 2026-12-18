@@ -1,0 +1,244 @@
+import AppKit
+import AVFoundation
+import Speech
+import SwiftUI
+import TandemCore
+
+struct SettingsView: View {
+    @ObservedObject var settings: Settings
+    @State var tab = "model"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            ModelSettings(settings: settings).tabItem { Label("Model", systemImage: "cpu") }.tag("model")
+            BehaviorSettings(settings: settings).tabItem { Label("Behavior", systemImage: "cursorarrow.motionlines") }.tag("behavior")
+            MemorySettings(settings: settings).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
+            PermissionSettings(settings: settings).tabItem { Label("Permissions", systemImage: "lock.shield") }.tag("permissions")
+        }
+        .frame(width: 560, height: 480)
+    }
+}
+
+struct ModelSettings: View {
+    @ObservedObject var settings: Settings
+    @State private var status = ""
+    @State private var failed = false
+    @State private var checking = false
+    @State private var key = ""
+
+    private var kind: ProviderKind { settings.provider }
+    private var available: [String] { settings.catalog[kind.rawValue] ?? [] }
+    private func binding(_ path: ReferenceWritableKeyPath<Settings, [String: String]>) -> Binding<String> {
+        Binding(get: { settings[keyPath: path][kind.rawValue] ?? "" }, set: { settings[keyPath: path][kind.rawValue] = $0 })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }
+                Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Section {
+                if available.isEmpty {
+                    TextField("Model", text: binding(\.models), prompt: Text(kind.defaultModel.isEmpty ? "Provider default" : kind.defaultModel))
+                } else { ModelPicker(settings: settings) }
+                if kind.needsKey || kind == .local {
+                    SecureField(kind == .local ? "API key (if it has one)" : "API key", text: $key)
+                        .onSubmit(saveKey)
+                }
+                if ![.claudeSubscription, .chatgptSubscription].contains(kind) {
+                    TextField("Address", text: binding(\.urls), prompt: Text(kind.defaultURL))
+                }
+                if [.chatgptSubscription, .openai, .anthropic].contains(kind) {
+                    Toggle("Faster responses (uses your allowance or credits quicker)", isOn: $settings.fast)
+                }
+            }
+            Section {
+                HStack {
+                    Button("Check connection") { saveKey(); Task { await check() } }.disabled(checking)
+                    if checking { ProgressView().controlSize(.small) }
+                    Text(status).foregroundStyle(failed ? .red : .secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: load)
+        .onChange(of: settings.provider) { load() }
+        .onDisappear(perform: saveKey)
+    }
+
+    private var explanation: String {
+        switch kind {
+        case .claudeSubscription: return "Runs the Claude Code program on this Mac with your own sign-in. If you are not signed in, run “claude auth login” in Terminal."
+        case .chatgptSubscription: return "Uses Codex with your own ChatGPT sign-in. The copy inside the ChatGPT app is found automatically."
+        case .ollama: return "Runs on this Mac. Nothing leaves it. Models that can see images do better in apps that are mostly pictures."
+        case .local: return "Any local server that speaks the OpenAI format, such as LM Studio, vLLM or llama.cpp."
+        case .anthropic, .openai: return "Billed to your API account. The key is kept in your Keychain."
+        case .compatible: return "Any service that speaks the OpenAI format. For Gemini, use https://generativelanguage.googleapis.com/v1beta/openai"
+        }
+    }
+
+    private func load() {
+        key = kind.needsKey || kind == .local ? Keychain.read(kind.rawValue) : ""
+        status = ""
+        failed = false
+        if !kind.needsKey || !key.isEmpty { Task { await check() } }
+    }
+
+    private func saveKey() {
+        guard kind.needsKey || kind == .local, key != Keychain.read(kind.rawValue) else { return }
+        Keychain.write(kind.rawValue, key.trimmingCharacters(in: .whitespacesAndNewlines))
+        settings.onChange?()
+    }
+
+    private func check() async {
+        let asked = kind
+        checking = true
+        defer { checking = false }
+        do {
+            try await settings.loadCatalog()
+            let found = settings.catalog[asked.rawValue] ?? []
+            guard asked == kind else { return }
+            failed = false
+            status = asked == .claudeSubscription
+                ? (ToolLocator.claude() == nil ? "Claude Code was not found." : "Claude Code is installed.")
+                : "Connected. \(found.count) models."
+            failed = asked == .claudeSubscription && ToolLocator.claude() == nil
+            // A single local model needs no choosing.
+            if asked.isLocal, (settings.models[asked.rawValue] ?? "").isEmpty, let first = found.first { settings.models[asked.rawValue] = first }
+        } catch {
+            guard asked == kind else { return }
+            failed = true
+            status = error.localizedDescription
+        }
+    }
+}
+
+/// Chooses a model within the current provider. Shared by Settings and the panel's menu.
+struct ModelPicker: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        let offered = settings.catalog[settings.provider.rawValue] ?? [], usual = settings.defaultModelName
+        Picker("Model", selection: $settings.model) {
+            Text(usual.isEmpty ? "Choose a model" : "Default: \(Settings.name(usual))").tag("")
+            if !settings.model.isEmpty, !offered.contains(settings.model) { Text(settings.model).tag(settings.model) }
+            ForEach(offered, id: \.self) { Text(Settings.name($0)).tag($0) }
+        }
+    }
+}
+
+struct BehaviorSettings: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        Form {
+            Section {
+                Picker("Open with", selection: $settings.shortcut) { ForEach(Shortcut.all) { Text($0.id).tag($0.id) } }
+                Picker("Action speed", selection: $settings.speed) {
+                    Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
+                }
+                Picker("Send pictures of the screen", selection: $settings.pictures) {
+                    Text("When needed").tag(PictureMode.automatic); Text("Every step").tag(PictureMode.always); Text("Never").tag(PictureMode.never)
+                }
+                Toggle("Show me how instead of doing it", isOn: $settings.guide)
+                Toggle("Read replies aloud", isOn: $settings.speak)
+            }
+            Section {
+                Toggle("Ask before every action", isOn: $settings.confirmAll)
+                Text("Tandem always asks before sending, deleting, paying, granting access or running a command.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct MemorySettings: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        Form {
+            Section("Standing instructions") {
+                TextEditor(text: $settings.instructions).font(.body).frame(height: 110).accessibilityLabel("Standing instructions")
+                Text("For example: use Apple Mail for email.").font(.callout).foregroundStyle(.secondary)
+            }
+            Section("Remembered") {
+                if settings.memory.isEmpty { Text("Nothing yet. Say “remember that…” to add something.").foregroundStyle(.secondary) }
+                ForEach(settings.memory, id: \.self) { item in
+                    HStack {
+                        Text(item)
+                        Spacer()
+                        Button { settings.memory.removeAll { $0 == item } } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).accessibilityLabel("Forget \(item)")
+                    }
+                }
+                if !settings.memory.isEmpty { Button("Forget everything") { settings.memory = [] } }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct PermissionSettings: View {
+    @ObservedObject var settings: Settings
+    @State private var tick = 0
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Form {
+            Section {
+                row("Accessibility", "Read controls, click and type", AXReader.allowed) {
+                    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+                    open("Privacy_Accessibility")
+                }
+                row("Screen Recording", "Watch the screen. macOS may ask you to reopen Tandem.", ScreenStream.allowed) {
+                    CGRequestScreenCaptureAccess()
+                    open("Privacy_ScreenCapture")
+                }
+                row("Microphone and speech", "Only for voice. Speech is turned into text on this Mac.",
+                    AVCaptureDevice.authorizationStatus(for: .audio) == .authorized && SFSpeechRecognizer.authorizationStatus() == .authorized) {
+                    SFSpeechRecognizer.requestAuthorization { _ in AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+                }
+            }
+            .id(tick)
+            Section("Private apps") {
+                Text("Tandem never looks at or controls these. Password managers are always included.")
+                    .font(.callout).foregroundStyle(.secondary)
+                ForEach(settings.blocked, id: \.self) { id in
+                    HStack {
+                        Text(name(id))
+                        Spacer()
+                        Button { settings.blocked.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless).accessibilityLabel("Allow \(name(id))")
+                    }
+                }
+                Button("Add app…", action: add)
+            }
+        }
+        .formStyle(.grouped)
+        .onReceive(timer) { _ in tick += 1 }
+    }
+
+    private func row(_ title: String, _ detail: String, _ ok: Bool, _ ask: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(ok ? .green : .secondary)
+            VStack(alignment: .leading) { Text(title); Text(detail).font(.callout).foregroundStyle(.secondary) }
+            Spacer()
+            if ok { Text("Allowed").foregroundStyle(.secondary) } else { Button("Allow…", action: ask) }
+        }
+    }
+
+    private func open(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+
+    private func name(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.deletingPathExtension().lastPathComponent ?? id
+    }
+
+    private func add() {
+        let p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        p.allowedContentTypes = [.application]
+        guard p.runModal() == .OK, let url = p.url, let id = Bundle(url: url)?.bundleIdentifier, !settings.blocked.contains(id) else { return }
+        settings.blocked.append(id)
+    }
+}

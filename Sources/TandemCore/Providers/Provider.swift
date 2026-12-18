@@ -1,0 +1,86 @@
+import Foundation
+
+public struct Turn: Sendable {
+    public var text: String
+    /// JPEG of the current screen, when the model needs pixels.
+    public var image: Data?
+    public init(text: String, image: Data? = nil) { self.text = text; self.image = image }
+}
+
+/// A model behind one conversation. Implementations keep their connection or process warm
+/// between turns, because start-up cost is most of the wait on short replies.
+public protocol ModelProvider: Actor {
+    /// Starts a fresh conversation and warms up whatever it can.
+    func begin(system: String) async throws
+    func stream(_ turn: Turn) async throws -> AsyncThrowingStream<String, Error>
+    func cancel() async
+    func shutdown() async
+    /// True once if earlier screens were dropped from context, so the next map must be complete.
+    func takeForgotten() -> Bool
+}
+
+public struct ProviderError: LocalizedError, Sendable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var errorDescription: String? { message }
+}
+
+public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
+    case claudeSubscription, chatgptSubscription, ollama, local, anthropic, openai, compatible
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .claudeSubscription: return "Claude subscription"
+        case .chatgptSubscription: return "ChatGPT subscription"
+        case .ollama: return "Ollama"
+        case .local: return "LM Studio or other local server"
+        case .anthropic: return "Anthropic API key"
+        case .openai: return "OpenAI API key"
+        case .compatible: return "OpenRouter, Gemini or other API"
+        }
+    }
+
+    public var needsKey: Bool { [.anthropic, .openai, .compatible].contains(self) }
+    public var isLocal: Bool { self == .ollama || self == .local }
+
+    public var defaultURL: String {
+        switch self {
+        case .ollama: return "http://127.0.0.1:11434"
+        case .local: return "http://127.0.0.1:1234/v1"
+        case .anthropic: return "https://api.anthropic.com/v1"
+        case .openai: return "https://api.openai.com/v1"
+        case .compatible: return "https://openrouter.ai/api/v1"
+        default: return ""
+        }
+    }
+
+    public var defaultModel: String {
+        switch self {
+        case .claudeSubscription: return "haiku"
+        case .anthropic: return "claude-haiku-5-5"
+        default: return ""
+        }
+    }
+}
+
+public struct ProviderConfig: Equatable, Sendable {
+    public var kind: ProviderKind
+    public var model: String
+    public var baseURL: String
+    public var key: String
+    /// Ask for the provider's priority tier where it has one.
+    public var fast: Bool
+    public init(kind: ProviderKind, model: String, baseURL: String = "", key: String = "", fast: Bool = false) {
+        self.kind = kind; self.model = model.isEmpty ? kind.defaultModel : model
+        self.baseURL = baseURL.isEmpty ? kind.defaultURL : baseURL; self.key = key; self.fast = fast
+    }
+
+    public func make() -> any ModelProvider {
+        switch kind {
+        case .claudeSubscription: return ClaudeCodeProvider(model: model)
+        case .chatgptSubscription: return CodexProvider(model: model, fast: fast)
+        default: return HTTPProvider(config: self)
+        }
+    }
+}

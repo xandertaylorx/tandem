@@ -1,0 +1,51 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Notices when the person touches the mouse or keyboard. They always win: the agent waits
+/// until they stop, and pressing Esc twice ends the task.
+@MainActor
+final class UserInput {
+    private var monitors: [Any] = []
+    private var lastInput = Date.distantPast
+    private var lastEscape = Date.distantPast
+    private var travel: CGFloat = 0
+    private var travelStart = Date.distantPast
+    /// Set while a task runs, so ordinary use is not tracked.
+    var active = false { didSet { if active { lastInput = .distantPast; travel = 0 } } }
+    var onStop: (() -> Void)?
+    var onPointer: (() -> Void)?
+
+    func start() {
+        guard monitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel, .keyDown]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.handle(e, own: false) }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.handle(e, own: true) }
+            return e
+        }) { monitors.append(m) }
+    }
+
+    private func handle(_ e: NSEvent, own: Bool) {
+        if e.cgEvent?.getIntegerValueField(.eventSourceUserData) == Actuator.signature { return }
+        if e.type == .mouseMoved { onPointer?() }
+        guard active else { return }
+        if e.type == .keyDown, e.keyCode == UInt16(kVK_Escape) {
+            if Date().timeIntervalSince(lastEscape) < 1 { onStop?() }
+            lastEscape = Date()
+            return
+        }
+        // Using Tandem's own panel is not taking over.
+        if own { return }
+        if e.type == .mouseMoved {
+            // A nudged desk is not an intervention; a deliberate move is.
+            if Date().timeIntervalSince(travelStart) > 0.5 { travel = 0; travelStart = Date() }
+            travel += abs(e.deltaX) + abs(e.deltaY)
+            if travel < 16 { return }
+        }
+        lastInput = Date()
+    }
+
+    var busy: Bool { Date().timeIntervalSince(lastInput) < 1.0 }
+}

@@ -1,0 +1,76 @@
+import AppKit
+import TandemCore
+
+/// Command-line helpers for development:
+///   --observe            print the screen map and how long it took to read
+///   --ask "request"      run one request and print what happened; add --trace to see the model's side
+///                        --in <app> to bring an app forward first,
+///                        or --panel to show the window. Approvals are always declined
+///   --draw-demo [secs]   draw one of everything
+@MainActor
+enum DevTools {
+    static func run(_ args: [String], _ app: AppDelegate) -> Bool {
+        guard let mode = args.first else { return false }
+        func value(_ i: Int) -> String? { args.indices.contains(i) ? args[i] : nil }
+        switch mode {
+        case "--observe":
+            Task {
+                TextReader.warm()
+                let o = Observer()
+                print("accessibility \(AXReader.allowed)  screen recording \(ScreenStream.allowed)")
+                await o.warm()
+                for i in 1...3 {
+                    let t = CFAbsoluteTimeGetCurrent()
+                    let r = await o.observe()
+                    let ms = Int((CFAbsoluteTimeGetCurrent() - t) * 1000)
+                    if i == 3 { print(r.map.describe()) }
+                    print("read \(i): \(ms) ms, \(r.map.elements.count) elements, text recognition \(r.usedRecognition)")
+                }
+                let t = CFAbsoluteTimeGetCurrent()
+                let jpeg = o.stream.jpeg(size: Observer.modelSize(CGDisplayBounds(o.stream.displayID)))
+                print("picture: \(Int((CFAbsoluteTimeGetCurrent() - t) * 1000)) ms, \((jpeg?.count ?? 0) / 1024) KB")
+                exit(0)
+            }
+        case "--ask":
+            guard let text = value(1) else { return false }
+            Task {
+                let a = app.agent
+                if args.contains("--trace") { a.trace = { print($0, terminator: ""); fflush(stdout) } }
+                a.warm()
+                try? await Task.sleep(for: .seconds(1.5))
+                if args.contains("--panel") { app.panel.show(); try? await Task.sleep(for: .milliseconds(300)) }
+                if let i = args.firstIndex(of: "--in"), let name = value(i + 1) { _ = await a.actuator.open(app: name) }
+                print("front app: \(a.observer.target?.localizedName ?? "none")")
+                a.submit(text)
+                var shown = 0, phase = Agent.Phase.idle
+                let t0 = CFAbsoluteTimeGetCurrent()
+                while a.running {
+                    if a.phase != phase { phase = a.phase; print("  [\(Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)) ms] \(phase)") }
+                    for e in a.log.dropFirst(shown) { print("•", e.text) }
+                    shown = a.log.count
+                    if let q = a.approval { print("APPROVAL NEEDED:", q); try? await Task.sleep(for: .seconds(args.contains("--panel") ? 4 : 0)); a.decide(false) }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                for e in a.log.dropFirst(shown) { print("•", e.text) }
+                print(a.isError ? "ERROR:" : "REPLY:", a.message)
+                if let t = a.timing { print("screen \(t.screen) ms, first word \(t.firstWord) ms, first action \(t.firstAction) ms, total \(t.total) ms") }
+                exit(a.isError ? 1 : 0)
+            }
+        case "--draw-demo":
+            let o = app.agent.overlay, b = CGDisplayBounds(CGMainDisplayID())
+            func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: b.minX + x, y: b.minY + y, width: w, height: h) }
+            o.add(.circle, at: r(300, 260, 150, 50), anchor: nil, text: "Start here")
+            _ = o.color("green", nil); o.add(.box, at: r(620, 260, 200, 70), anchor: nil, text: "Then fill this in")
+            _ = o.color("blue", nil); o.add(.arrow, at: r(1200, 420, 120, 40), anchor: nil, text: "Save")
+            _ = o.color("yellow", nil); o.add(.highlight, at: r(300, 480, 260, 24), anchor: nil, text: "")
+            _ = o.color("white", "black"); o.add(.note, at: r(300, 560, 0, 0), anchor: nil, text: "A note with your own colours")
+            _ = o.color("red", nil); o.add(.write, at: r(700, 560, 0, 0), anchor: nil, text: "Writing on the screen")
+            o.add(.underline, at: r(700, 600, 330, 10), anchor: nil, text: "")
+            o.line((0..<40).map { CGPoint(x: b.minX + 300 + CGFloat($0) * 18, y: b.minY + 760 + sin(CGFloat($0) / 3) * 30) })
+            o.movePointer(CGPoint(x: b.minX + 720, y: b.minY + 300), 0)
+            Task { try? await Task.sleep(for: .seconds(value(1).flatMap(Double.init) ?? 8)); exit(0) }
+        default: return false
+        }
+        return true
+    }
+}
