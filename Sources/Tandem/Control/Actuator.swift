@@ -23,6 +23,27 @@ final class Actuator {
     private let source = CGEventSource(stateID: .privateState)
     var speed: ActionSpeed = .balanced
     var showPointer: ((CGPoint, Double) -> Void)?
+    var canContinue: () -> Bool = { true }
+    private var interrupted: Bool { Task.isCancelled || !canContinue() }
+    private var stopped: Outcome { .failed("interrupted by the user or a change of app") }
+    var blocked: Set<String> = Safety.alwaysBlocked
+
+    /// ScreenCaptureKit omits private windows. A real mouse event would still hit them.
+    private func permitsMouse(at p: CGPoint) async -> Bool {
+        let pid: pid_t? = await ax.perform {
+            let system = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(system, 0.2)
+            var hit: AXUIElement?, owner: pid_t = 0
+            guard AXUIElementCopyElementAtPosition(system, Float(p.x), Float(p.y), &hit) == .success,
+                  let hit, AXUIElementGetPid(hit, &owner) == .success else { return nil }
+            return owner
+        }
+        guard !interrupted else { return false }
+        guard let pid else { return true }
+        if pid == ProcessInfo.processInfo.processIdentifier { return false }
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return !blocked.contains(app.bundleIdentifier ?? "")
+    }
 
     init(ax: AXReader) { self.ax = ax }
 
@@ -36,6 +57,7 @@ final class Actuator {
             let a = map.toScreen(r.origin), b = map.toScreen(CGPoint(x: r.maxX, y: r.maxY))
             return CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
         case .element(let id):
+            guard map.element(id) != nil else { return nil }
             guard let ref = ax.element(id) else { return map.element(id)?.frame }
             guard let live = await ax.perform({ ref.frame }), live.width > 0 else { return nil }
             // Keep to the visible part of something partly scrolled away.
@@ -54,30 +76,33 @@ final class Actuator {
         guard let f = await locate(t, in: map) else { return .failed("that element is gone") }
         let p = CGPoint(x: f.midX, y: f.midY)
         await travel(to: p)
+        guard !interrupted else { return stopped }
         if kind == .single, case .element(let id) = t, let ref = ax.element(id), await press(ref) { return .ok }
-        await mouseClick(p, kind)
-        return .ok
+        return await mouseClick(p, kind)
     }
 
     /// Presses a control directly. Text fields are focused instead.
     private func press(_ ref: AXUIElement) async -> Bool {
-        await ax.perform {
+        let result = await ax.mutate { cancelled in
             AXUIElementSetMessagingTimeout(ref, 0.4)
             let role = ref.role
             if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) {
-                guard AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else { return false }
-                return ref.get(kAXFocusedAttribute) as? Bool == true
+                guard !cancelled(), AXUIElementSetAttributeValue(ref, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+                      ref.get(kAXFocusedAttribute) as? Bool == true else { return .failed("focus unavailable") }
+                return .ok
             }
             // Rows and cells often accept a press without doing anything, so they get a real click.
             guard !["AXRow", "AXCell", "AXStaticText", "AXImage", "AXHeading"].contains(role),
-                  ref.actions.contains(kAXPressAction) else { return false }
+                  ref.actions.contains(kAXPressAction), !cancelled() else { return .failed("press unavailable") }
             let r = AXUIElementPerformAction(ref, kAXPressAction as CFString)
             // A control that opens a menu does not answer until the menu closes. It did work.
-            return r == .success || r == .cannotComplete
+            return r == .success || r == .cannotComplete ? .ok : .failed("press failed")
         }
+        return result == .ok
     }
 
-    private func mouseClick(_ p: CGPoint, _ kind: ClickKind) async {
+    private func mouseClick(_ p: CGPoint, _ kind: ClickKind) async -> Outcome {
+        guard !interrupted, await permitsMouse(at: p) else { return stopped }
         let home = CGEvent(source: nil)?.location
         let flags: CGEventFlags = kind == .shift ? .maskShift : kind == .command ? .maskCommand : []
         let button: CGMouseButton = kind == .right ? .right : .left
@@ -85,14 +110,16 @@ final class Actuator {
         mouse(.mouseMoved, p, button)
         try? await Task.sleep(for: .milliseconds(12))
         for n in 1...(kind == .double ? 2 : 1) {
+            guard !interrupted else { return stopped }
             mouse(down, p, button, clicks: n, flags: flags)
             try? await Task.sleep(for: .milliseconds(12))
             mouse(up, p, button, clicks: n, flags: flags)
         }
         if let home {
             try? await Task.sleep(for: .milliseconds(25))
-            mouse(.mouseMoved, home, .left)
+            if !interrupted { mouse(.mouseMoved, home, .left) }
         }
+        return .ok
     }
 
     private func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clicks: Int = 1, flags: CGEventFlags = []) {
@@ -111,6 +138,7 @@ final class Actuator {
         guard let f = await locate(t, in: map) else { return .failed("that element is gone") }
         let p = CGPoint(x: f.midX, y: f.midY)
         await travel(to: p)
+        guard !interrupted, await permitsMouse(at: p) else { return stopped }
         mouse(.mouseMoved, p, .left)
         return .ok
     }
@@ -118,25 +146,38 @@ final class Actuator {
     func drag(_ a: Target, _ b: Target, in map: ScreenMap) async -> Outcome {
         guard let from = await locate(a, in: map), let to = await locate(b, in: map) else { return .failed("that element is gone") }
         let p = CGPoint(x: from.midX, y: from.midY), q = CGPoint(x: to.midX, y: to.midY)
+        return await stroke([p, q])
+    }
+
+    func stroke(_ points: [CGPoint]) async -> Outcome {
+        guard points.count >= 2, let p = points.first else { return .failed("no drawing path") }
         await travel(to: p)
+        guard !interrupted, let end = points.last, await permitsMouse(at: p), await permitsMouse(at: end) else { return stopped }
         mouse(.mouseMoved, p, .left)
         mouse(.leftMouseDown, p, .left)
-        // Always let go, even if the task is stopped halfway.
-        defer { mouse(.leftMouseUp, q, .left) }
+        // On interruption release at the last actual point, never jump to the destination.
+        var last = p
+        defer { mouse(.leftMouseUp, last, .left) }
         try? await Task.sleep(for: .milliseconds(60))
-        let steps = max(12, Int(speed.travel * 90))
-        for i in 1...steps {
-            let k = CGFloat(i) / CGFloat(steps)
-            let m = CGPoint(x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k)
-            mouse(.leftMouseDragged, m, .left)
-            showPointer?(m, 0)
-            try? await Task.sleep(for: .milliseconds(8))
+        for q in points.dropFirst() {
+            let a = last
+            let distance = hypot(q.x - a.x, q.y - a.y)
+            let steps = points.count == 2 ? max(12, Int(speed.travel * 90)) : min(60, max(1, Int(ceil(distance / 8))))
+            for i in 1...steps {
+                guard !interrupted else { return stopped }
+                let k = CGFloat(i) / CGFloat(steps)
+                last = CGPoint(x: a.x + (q.x - a.x) * k, y: a.y + (q.y - a.y) * k)
+                mouse(.leftMouseDragged, last, .left)
+                showPointer?(last, 0)
+                try? await Task.sleep(for: .milliseconds(speed == .fast ? 4 : 8))
+            }
         }
         try? await Task.sleep(for: .milliseconds(60))
         return .ok
     }
 
     func scroll(_ d: ScrollDirection, _ amount: Int, at p: CGPoint) async -> Outcome {
+        guard !interrupted, await permitsMouse(at: p) else { return stopped }
         showPointer?(p, speed.travel)
         let home = CGEvent(source: nil)?.location
         mouse(.mouseMoved, p, .left)
@@ -144,6 +185,7 @@ final class Actuator {
         let steps = far ? 30 : min(max(amount, 1), 50)
         let size: Int32 = far ? 4000 : 60
         for _ in 0..<steps {
+            guard !interrupted else { return stopped }
             let y: Int32 = [.up, .top].contains(d) ? size : [.down, .bottom].contains(d) ? -size : 0
             let x: Int32 = d == .left ? size : d == .right ? -size : 0
             if let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) {
@@ -152,13 +194,14 @@ final class Actuator {
             }
             try? await Task.sleep(for: .milliseconds(4))
         }
-        if let home { mouse(.mouseMoved, home, .left) }
+        if let home, !interrupted { mouse(.mouseMoved, home, .left) }
         return .ok
     }
 
     // MARK: Keyboard
 
     func key(_ text: String) async -> Outcome {
+        guard !interrupted else { return stopped }
         guard let k = KeyCombo(text) else { return .failed("unknown key") }
         press(k.keyCode, k.flags)
         try? await Task.sleep(for: .milliseconds(8))
@@ -174,12 +217,14 @@ final class Actuator {
             if again { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
             post(e)
         }
+        guard allowed(), !interrupted else { return stopped }
         send(true)
         defer { send(false) }
         let end = CFAbsoluteTimeGetCurrent() + seconds
         while CFAbsoluteTimeGetCurrent() < end {
             guard allowed() else { return .failed("the key was let go early") }
             try? await Task.sleep(for: .milliseconds(33))
+            guard allowed(), !interrupted else { return stopped }
             send(true, again: true)
         }
         return .ok
@@ -209,21 +254,23 @@ final class Actuator {
             chunk = ""
         }
         for c in text {
-            if c == "\n" || c == "\t" {
+            if c.isNewline || c == "\t" {
+                guard await allowed(), !interrupted else { return stopped }
                 flush()
                 try? await Task.sleep(for: .milliseconds(6))
-                press(c == "\n" ? CGKeyCode(kVK_Return) : CGKeyCode(kVK_Tab))
+                guard await allowed(), !interrupted else { return stopped }
+                press(c.isNewline ? CGKeyCode(kVK_Return) : CGKeyCode(kVK_Tab))
                 try? await Task.sleep(for: .milliseconds(6))
             } else {
                 if chunk.utf16.count + c.utf16.count > 16 {
-                    guard await allowed() else { return .failed("typing was interrupted") }
+                    guard await allowed(), !interrupted else { return .failed("typing was interrupted") }
                     flush()
                     try? await Task.sleep(for: .milliseconds(4))
                 }
                 chunk.append(c)
             }
         }
-        guard await allowed() else { return .failed("typing was interrupted") }
+        guard await allowed(), !interrupted else { return .failed("typing was interrupted") }
         flush()
         try? await Task.sleep(for: .milliseconds(8))
         return .ok
@@ -247,7 +294,7 @@ final class Actuator {
     }
 
     func menu(_ path: [String], pid: pid_t) async -> Outcome {
-        await ax.perform {
+        await ax.mutate { cancelled in
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.6)
             guard var node = app.child(kAXMenuBarAttribute) else { return .failed("this app has no menu bar") }
@@ -256,16 +303,18 @@ final class Actuator {
                     .trimmingCharacters(in: .whitespaces)
             }
             for (i, name) in path.enumerated() {
+                guard !cancelled() else { return .failed("cancelled") }
                 var items = node.elements(kAXChildrenAttribute)
                 if i > 0, let m = items.first, m.role == kAXMenuRole { items = m.elements(kAXChildrenAttribute) }
                 let titles = items.map { normal($0.text(kAXTitleAttribute) ?? "") }
-                guard let n = titles.firstIndex(of: normal(name)) ?? titles.firstIndex(where: { $0.hasPrefix(normal(name)) }) else {
+                guard let n = titles.firstIndex(of: normal(name)) else {
                     let have = titles.filter { !$0.isEmpty }.prefix(40).joined(separator: ", ")
                     return .failed("no menu item “\(name)”. Available: \(have)")
                 }
                 node = items[n]
             }
             if node.get(kAXEnabledAttribute) as? Bool == false { return .failed("that menu item is disabled") }
+            guard !cancelled() else { return .failed("cancelled") }
             let r = AXUIElementPerformAction(node, kAXPressAction as CFString)
             return r == .success || r == .cannotComplete ? .ok : .failed("the menu item did not respond")
         }

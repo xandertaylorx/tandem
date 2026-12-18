@@ -25,11 +25,14 @@ enum TextReader {
     }
 
     /// Gives up after `limit` seconds rather than hold up the request.
-    static func read(_ pixels: CVPixelBuffer, display: CGRect, limit: Double = 1) async -> [(text: String, frame: CGRect)] {
+    static func read(_ pixels: CVPixelBuffer, display: CGRect, area: CGRect, limit: Double = 1) async -> [(text: String, frame: CGRect)] {
         let box = Once<[(text: String, frame: CGRect)]>()
         return await withCheckedContinuation { done in
             queue.async {
                 let r = request()
+                r.regionOfInterest = CGRect(x: (area.minX - display.minX) / display.width,
+                                            y: (display.maxY - area.maxY) / display.height,
+                                            width: area.width / display.width, height: area.height / display.height)
                 try? VNImageRequestHandler(cvPixelBuffer: pixels).perform([r])
                 let found = (r.results ?? []).compactMap { o -> (text: String, frame: CGRect)? in
                     guard let best = o.topCandidates(1).first, best.confidence > 0.3 else { return nil }

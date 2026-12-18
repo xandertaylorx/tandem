@@ -17,8 +17,8 @@ struct Mark: Identifiable, Equatable {
 }
 
 /// A card that stays put until it is changed, such as a scoreboard.
-struct Pin: Equatable { var place: PinPlace; var text: String; var color: Color; var area: CGRect; var until: Date? }
-struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect }
+struct Pin: Equatable { var place: PinPlace; var text: String; var color: Color; var area: CGRect; var until: Date?; var background: Color? }
+struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect; var color: Color; var background: Color? }
 
 struct NumberTag: Identifiable { let id: Int; let point: CGPoint }
 
@@ -27,6 +27,7 @@ struct NumberTag: Identifiable { let id: Int; let point: CGPoint }
 final class OverlayModel: ObservableObject {
     @Published var marks: [Mark] = []
     @Published var numbers: [NumberTag] = []
+    @Published var grid: CGRect?
     @Published var pins: [String: Pin] = [:]
     @Published var big: Big?
     @Published var pointer: CGPoint?
@@ -106,19 +107,19 @@ final class Overlay {
     }
 
     func pin(_ name: String, _ place: PinPlace, _ text: String, in area: CGRect) {
-        model.pins[name] = text.isEmpty ? nil : Pin(place: place, text: text, color: pen, area: area)
+        model.pins[name] = text.isEmpty ? nil : Pin(place: place, text: text, color: pen, area: area, background: paper)
     }
 
     func big(_ text: String, in area: CGRect, hold: Double = 2) {
         hideBig?.cancel()
-        model.big = text.isEmpty ? nil : Big(text: text, area: area)
+        model.big = text.isEmpty ? nil : Big(text: text, area: area, color: pen, background: paper)
         hideBig = Task { try? await Task.sleep(for: .seconds(hold)); if !Task.isCancelled { model.big = nil } }
     }
 
     /// A countdown everyone can see, with a sound at the end.
     func timer(_ seconds: Double, _ name: String, in area: CGRect) {
         let key = "timer \(name)", end = Date().addingTimeInterval(seconds)
-        model.pins[key] = Pin(place: .topright, text: name, color: pen, area: area, until: end)
+        model.pins[key] = Pin(place: .topright, text: name, color: pen, area: area, until: end, background: paper)
         Task {
             try? await Task.sleep(for: .seconds(seconds))
             // It may have been cleared or replaced since.
@@ -143,17 +144,24 @@ final class Overlay {
     }
 
     func numbers(_ map: ScreenMap) {
-        model.numbers = map.elements.filter { $0.role != "text" && $0.role != "image" }
+        showChoices(map.elements.filter { !["password", "text", "image"].contains($0.role) && !$0.state.contains("disabled") })
+    }
+
+    func showChoices(_ choices: [ScreenElement]) {
+        model.grid = nil
+        model.numbers = choices
             .map { NumberTag(id: $0.id, point: CGPoint(x: $0.frame.minX, y: $0.frame.minY)) }
     }
 
     func clear() {
         model.marks = []
+        model.grid = nil
         model.numbers = []
         model.pins = [:]
         trackers = [:]
         width = 4
         model.big = nil
+        model.pointer = nil
         model.hovered = nil
         setClickable(false)
         follow?.invalidate()
@@ -304,13 +312,30 @@ struct OverlayView: View {
                 if here(pin.area) { PinView(pin: pin, area: local(pin.area)) }
             }
             if let big = model.big, here(big.area) {
-                BigView(text: big.text, area: local(big.area), animate: !reduceMotion).id(big.id)
+                BigView(text: big.text, area: local(big.area), animate: !reduceMotion,
+                        color: big.color, background: big.background).id(big.id)
             }
             ForEach(model.numbers) { n in
                 let p = local(n.point)
                 Text("\(n.id)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.black)
                     .padding(.horizontal, 4).padding(.vertical, 1).background(Palette.accent, in: RoundedRectangle(cornerRadius: 4))
                     .position(x: p.x + 6, y: p.y + 4)
+            }
+            if let grid = model.grid, here(grid) {
+                ForEach(1...9, id: \.self) { n in
+                    if let cell = Instant.cell(n, in: local(grid)) {
+                        ZStack {
+                            Rectangle().strokeBorder(.black.opacity(0.6), lineWidth: 2)
+                            Rectangle().strokeBorder(Palette.accent, lineWidth: 1)
+                            Circle().fill(Palette.accent).frame(width: 4, height: 4).shadow(radius: 1)
+                            Text("\(n)").font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(.black).frame(width: 18, height: 18).background(Palette.accent, in: Circle())
+                                .offset(y: -min(18, cell.height / 4))
+                        }
+                        .frame(width: cell.width, height: cell.height)
+                        .position(x: cell.midX, y: cell.midY)
+                    }
+                }
             }
             if let p = model.pointer {
                 let q = local(p)
@@ -353,9 +378,9 @@ struct PinView: View {
             } else { Text(pin.text) }
         }
             .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().multilineTextAlignment(.center)
-            .foregroundStyle(.white).contentTransition(.numericText())
+            .foregroundStyle(pin.background == nil ? Color.white : pin.color).contentTransition(.numericText())
             .padding(.horizontal, 20).padding(.vertical, 11)
-            .background(Color(white: 0.07).opacity(0.88), in: RoundedRectangle(cornerRadius: 18))
+            .background(pin.background ?? Color(white: 0.07).opacity(0.88), in: RoundedRectangle(cornerRadius: 18))
             .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
             .frame(maxWidth: max(120, area.width - 48), alignment: .center)
             .fixedSize()
@@ -370,10 +395,14 @@ struct BigView: View {
     let text: String
     let area: CGRect
     let animate: Bool
+    let color: Color
+    let background: Color?
     @State private var shown = false
     var body: some View {
         let size = min(150, max(44, area.width / CGFloat(max(4, text.count)) * 1.25))
-        Text(text).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+        Text(text).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundStyle(background == nil ? Color.white : color)
+            .padding(background == nil ? 0 : 18)
+            .background(background ?? .clear, in: RoundedRectangle(cornerRadius: 18))
             .shadow(color: .black.opacity(0.55), radius: 3, y: 2).shadow(color: .black.opacity(0.4), radius: 18)
             .multilineTextAlignment(.center).minimumScaleFactor(0.4)
             .scaleEffect(shown || !animate ? 1 : 0.4).opacity(shown || !animate ? 1 : 0)

@@ -61,10 +61,17 @@ public enum Safety {
             return labelReason(path.last ?? "")
         case .drag:
             return labelReason(c.targetLabel)
-        case .type(let s), .fill(_, let s):
+        case .stroke:
+            return "draw directly in the open document"
+        case .fill(_, let s):
+            return labelReason(c.targetLabel) ?? (s.contains(where: \.isNewline) ? "submit the field" : nil)
+        case .type(let s), .replaceText(_, let s):
             return s.contains(where: \.isNewline) ? submitReason(c) : nil
-        case .key(let k):
+        case .key(let k), .hold(let k, _):
             guard let combo = KeyCombo(k) else { return nil }
+            if terminals.contains(c.bundleID), combo.key == "v", combo.flags.contains(.maskCommand) {
+                return "paste and possibly run commands"
+            }
             if combo.key == "return" { return submitReason(c, modified: combo.flags.contains(.maskCommand)) }
             if combo.key == "delete", combo.flags.contains(.maskCommand), focusedIsList(c) { return "delete something" }
             if c.bundleID == "com.apple.mail", combo.key == "d",

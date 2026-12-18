@@ -9,26 +9,46 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "tandem.screen", qos: .userInteractive)
     private let context = CIContext(options: [.cacheIntermediates: false])
-    private var stream: SCStream?
+    private var active: SCStream?
+    private var stream: SCStream? { lock.withLock { active } }
     private var latest: CVPixelBuffer?
     private var changedAt = CFAbsoluteTimeGetCurrent()
     private var changes = 0
-    private(set) var displayID: CGDirectDisplayID = 0
-    var excluded: Set<String> = []
+    private var display: CGDirectDisplayID = 0
+    var displayID: CGDirectDisplayID { lock.withLock { display } }
+    private var blocked: Set<String> = []
+    var excluded: Set<String> {
+        get { lock.withLock { blocked } }
+        set { lock.withLock { blocked = newValue; invalidateLocked(); latest = nil } }
+    }
     private var recent: [(time: CFAbsoluteTime, jpeg: Data)] = []
     private var past: [(time: CFAbsoluteTime, gray: GrayFrame)] = []
     private var _recording = false
     private var _area: CGRect?
+    private var redactions: [CGRect] = []
+    private var generation = 0
+
+    /// In-flight encodes must never repopulate a cleared history.
+    private func invalidateLocked() {
+        generation &+= 1
+        recent = []
+        past = []
+    }
+
+    func scope(to area: CGRect?, hiding fields: [CGRect] = []) {
+        lock.withLock {
+            if _area != area || redactions != fields {
+                invalidateLocked()
+                _area = area
+                redactions = fields
+            }
+        }
+    }
 
     /// While on, keeps small frames of the last few seconds, so the model can see what just happened.
     var recording: Bool {
         get { lock.withLock { _recording } }
-        set { lock.withLock { _recording = newValue; if !newValue { recent = []; past = [] } } }
-    }
-    /// The window in use, in screen coordinates. Pictures show only this; the rest is left grey.
-    var area: CGRect? {
-        get { lock.withLock { _area } }
-        set { lock.withLock { if newValue != _area { _area = newValue; recent = [] } } }
+        set { lock.withLock { _recording = newValue; if !newValue { invalidateLocked() } } }
     }
 
     static var allowed: Bool { CGPreflightScreenCaptureAccess() }
@@ -37,7 +57,7 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         if stream != nil, id == displayID { return }
         await stop()
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let display = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else {
+        guard let display = content.displays.first(where: { $0.displayID == id }) else {
             throw ProviderError("No display to look at.")
         }
         let config = SCStreamConfiguration()
@@ -50,9 +70,11 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         config.queueDepth = 3
         let s = SCStream(filter: filter(content, display), configuration: config, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        try await s.startCapture()
-        stream = s
-        displayID = display.displayID
+        lock.withLock { active = s; self.display = display.displayID }
+        do { try await s.startCapture() } catch {
+            discard(s)
+            throw error
+        }
         // The first frame arrives right after capture starts.
         for _ in 0..<40 where frame() == nil { try? await Task.sleep(for: .milliseconds(10)) }
     }
@@ -64,19 +86,21 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         return SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
     }
 
-    /// Call when an app launches, so a private app opened mid-session is hidden too.
-    func refreshExclusions() async {
-        guard let s = stream,
-              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
-              let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-        try? await s.updateContentFilter(filter(content, display))
+    func stop() async {
+        guard let s = stream else { return }
+        discard(s)
+        try? await s.stopCapture()
     }
 
-    func stop() async {
-        let s = stream
-        stream = nil
-        lock.withLock { latest = nil }
-        try? await s?.stopCapture()
+    private func discard(_ s: SCStream) {
+        lock.withLock {
+            guard active === s else { return }
+            active = nil
+            latest = nil
+            _area = nil
+            redactions = []
+            invalidateLocked()
+        }
     }
 
     var running: Bool { stream != nil }
@@ -90,13 +114,17 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let dirty = (info[.dirtyRects] as? [CFDictionary] ?? []).compactMap { CGRect(dictionaryRepresentation: $0) }
             .reduce(0) { $0 + $1.width * $1.height }
         let total = CGFloat(CVPixelBufferGetWidth(pixels) * CVPixelBufferGetHeight(pixels))
-        lock.withLock {
+        let ticket: Int? = lock.withLock {
+            guard active === stream else { return nil }
             latest = pixels
             if dirty == 0 || dirty / total > 0.0008 { changedAt = CFAbsoluteTimeGetCurrent(); changes += 1 }
+            return _recording && _area != nil ? generation : nil
         }
+        guard let ticket else { return }
         let now = CFAbsoluteTimeGetCurrent()
         if lock.withLock({ _recording && now - (past.last?.time ?? 0) > 0.06 }), let g = gray() {
             lock.withLock {
+                guard ticket == generation else { return }
                 past.append((now, g))
                 past.removeAll { now - $0.time > 5 }
             }
@@ -105,14 +133,14 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let bounds = CGDisplayBounds(displayID), size = Observer.modelSize(bounds)
         guard let small = jpeg(size: CGSize(width: size.width / 2, height: size.height / 2), quality: 0.5) else { return }
         lock.withLock {
+            guard ticket == generation else { return }
             recent.append((now, small))
             recent.removeAll { now - $0.time > 8 }
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        self.stream = nil
-        lock.withLock { latest = nil }
+        discard(stream)
     }
 
     /// A quarter-size grey copy, for following things that drawings are attached to.
@@ -194,17 +222,25 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 
     /// JPEG of the latest frame, scaled to the coordinate space the model uses.
     func jpeg(size: CGSize, quality: Double = 0.6) -> Data? {
-        guard let pixels = frame() else { return nil }
+        let (frame, area, hidden, ticket, id) = lock.withLock { (latest, _area, redactions, generation, display) }
+        let bounds = CGDisplayBounds(id)
+        guard let pixels = frame, let area, bounds.width > 0, bounds.height > 0,
+              !area.intersection(bounds).isEmpty else { return nil }
         let image = CIImage(cvPixelBuffer: pixels)
         var scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
                                                              y: size.height / image.extent.height))
-        let full = scaled.extent, bounds = CGDisplayBounds(displayID)
-        if let a = area?.intersection(bounds), !a.isNull, bounds.width > 0 {
-            let k = size.width / bounds.width
-            let shown = CGRect(x: (a.minX - bounds.minX) * k, y: (bounds.maxY - a.maxY) * k, width: a.width * k, height: a.height * k).integral
-            scaled = scaled.cropped(to: shown).composited(over: CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: full)).cropped(to: full)
+        let full = scaled.extent
+        func scaledRect(_ r: CGRect) -> CGRect {
+            let x = size.width / bounds.width, y = size.height / bounds.height
+            return CGRect(x: (r.minX - bounds.minX) * x, y: (bounds.maxY - r.maxY) * y, width: r.width * x, height: r.height * y)
+        }
+        let gray = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: full)
+        scaled = scaled.cropped(to: scaledRect(area.intersection(bounds))).composited(over: gray).cropped(to: full)
+        for rect in hidden {
+            scaled = gray.cropped(to: scaledRect(rect).integral).composited(over: scaled)
         }
         let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
-        return context.jpegRepresentation(of: scaled, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: options)
+        let data = context.jpegRepresentation(of: scaled, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: options)
+        return lock.withLock { ticket == generation ? data : nil }
     }
 }

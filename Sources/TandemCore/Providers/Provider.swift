@@ -4,7 +4,11 @@ public struct Turn: Sendable {
     public var text: String
     /// JPEGs of the screen, oldest first, when the model needs pixels. Several in a row show movement.
     public var images: [Data]
-    public init(text: String, images: [Data] = []) { self.text = text; self.images = images }
+    /// A self-contained version of this turn if a provider has to drop earlier screen maps.
+    public var fullText: String?
+    public init(text: String, images: [Data] = [], fullText: String? = nil) {
+        self.text = text; self.images = images; self.fullText = fullText
+    }
     /// Roughly what the pictures cost, in characters of text.
     var pictureSize: Int { images.reduce(0) { $0 + min(6_000, $1.count / 12) } }
 }

@@ -23,7 +23,10 @@ final class Observer {
     private var chosenDisplay: CGDirectDisplayID?
     private var tokens: [NSObjectProtocol] = []
 
-    var blocked: Set<String> = Safety.alwaysBlocked { didSet { stream.excluded = blocked; Task { await stream.refreshExclusions() } } }
+    var blocked: Set<String> = Safety.alwaysBlocked { didSet {
+        stream.excluded = blocked
+        resetFeed()
+    } }
 
     init() {
         stream.excluded = blocked
@@ -33,16 +36,20 @@ final class Observer {
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { self?.noteFront(app) }
         })
-        tokens.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { _ = Task { await self?.stream.refreshExclusions() } }
+        tokens.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                if let id = app?.bundleIdentifier, self?.blocked.contains(id) == true { self?.resetFeed() }
+            }
         })
     }
 
     private func noteFront(_ app: NSRunningApplication?) {
         guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        stream.scope(to: nil)
         lastApp = app
         chosenDisplay = nil
-        ax.prepare(app.processIdentifier)
+        if !blocked.contains(app.bundleIdentifier ?? "") { ax.prepare(app.processIdentifier) }
     }
 
     /// The app the user is working in, ignoring Tandem itself.
@@ -57,9 +64,43 @@ final class Observer {
 
     func choose(display n: Int) -> Bool {
         let all = Displays.all()
-        guard all.indices.contains(n - 1) else { return false }
+        guard n > 0, all.indices.contains(n - 1) else { return false }
         chosenDisplay = all[n - 1]
         return true
+    }
+
+    func endRequest() {
+        chosenDisplay = nil
+        stream.recording = false
+        stream.scope(to: nil)
+    }
+
+    /// Read locally only after a repaint or a periodic fallback for very small text changes.
+    /// The caller decides whether to notify the person or give the model another turn.
+    func waitForText(_ phrase: String, timeout: Double, pid: pid_t) async -> (Observation, ScreenElement)? {
+        let end = ProcessInfo.processInfo.systemUptime + timeout
+        func folded(_ s: String) -> String {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let needle = folded(phrase)
+        guard !needle.isEmpty else { return nil }
+        while !Task.isCancelled, target?.processIdentifier == pid, ProcessInfo.processInfo.systemUptime < end {
+            let version = stream.changeCount
+            let now = await observe(forceText: true)
+            guard !Task.isCancelled, !now.isPrivate, now.pid == pid, target?.processIdentifier == pid else { break }
+            let matches = now.map.elements.filter {
+                $0.role != "password" && (folded($0.label).contains(needle) || folded($0.value).contains(needle))
+            }
+            if let hit = matches.min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+                return (now, hit)
+            }
+            try? await Task.sleep(for: .milliseconds(350))
+            if version == stream.changeCount {
+                _ = await stream.waitForChange(limit: min(2, max(0, end - ProcessInfo.processInfo.systemUptime)))
+            }
+        }
+        return nil
     }
 
     /// Opens the feed ahead of time so the first request does not wait for it.
@@ -69,22 +110,38 @@ final class Observer {
 
     private var opening: Task<Void, Never>?
 
+    /// Serialise filter changes with display changes. No frames are eligible until the new feed opens.
+    func resetFeed() {
+        stream.scope(to: nil)
+        chosenDisplay = nil
+        let previous = opening
+        previous?.cancel()
+        opening = Task {
+            await previous?.value
+            await stream.stop()
+            if !Task.isCancelled { opening = nil }
+        }
+    }
+
     /// macOS can hold capture back behind a permission dialog, so never wait on it for long.
     private func openFeed(_ id: CGDirectDisplayID) async {
-        guard ScreenStream.allowed, !stream.running || stream.displayID != id else { return }
+        guard ScreenStream.allowed, !Task.isCancelled else { return }
+        let start = CFAbsoluteTimeGetCurrent()
+        while opening != nil, CFAbsoluteTimeGetCurrent() - start < 1.5, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        guard !Task.isCancelled, !stream.running || stream.displayID != id else { return }
         if opening == nil {
             opening = Task { [weak self] in
                 try? await self?.stream.start(display: id)
-                self?.opening = nil
+                if !Task.isCancelled { self?.opening = nil }
             }
         }
-        let start = CFAbsoluteTimeGetCurrent()
-        while opening != nil, CFAbsoluteTimeGetCurrent() - start < 1.5 { try? await Task.sleep(for: .milliseconds(10)) }
+        while opening != nil, CFAbsoluteTimeGetCurrent() - start < 1.5, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     /// Just which app and window is in front, for commands that need nothing else.
     func glance() async -> Observation {
         guard let app = target else { return await observe() }
+        if blocked.contains(app.bundleIdentifier ?? "") { return await observe() }
         let pid = app.processIdentifier, frame = Displays.frontWindow(pid)
         let bounds = CGDisplayBounds(Displays.holding(frame)), bundle = app.bundleIdentifier ?? ""
         let title = await ax.perform {
@@ -108,31 +165,36 @@ final class Observer {
         let bounds = CGDisplayBounds(id), size = Self.modelSize(bounds)
         let count = Displays.all().count
         if blocked.contains(bundle) {
+            stream.scope(to: nil)
             return Observation(map: ScreenMap(app: app.localizedName ?? "Private app", bundleID: bundle,
                                               window: "hidden: this app is private", display: bounds, size: size,
                                               elements: [], displayCount: count), pid: pid, isPrivate: true)
         }
         await openFeed(id)
-        let r = AXReader.allowed ? await ax.read(pid: pid, display: bounds) : AXReader.Result()
+        let r = AXReader.allowed && !Task.isCancelled ? await ax.read(pid: pid, display: bounds) : AXReader.Result()
         var elements = r.elements, used = false
         // Canvas apps, games and remote desktops say almost nothing through Accessibility.
         let readable = elements.filter { !$0.label.isEmpty }.count
         // Only ever the window in front. Reading the whole display would pick up whatever else is open.
-        let area = chosenDisplay == nil ? (r.windowFrame ?? windowFrame) : bounds
+        let ready = opening == nil && stream.displayID == id && !Task.isCancelled && target?.processIdentifier == pid
+        let area = !ready ? nil : (chosenDisplay == nil ? (r.windowFrame ?? windowFrame) : bounds)
         let bare = forceText || readable < 12
-        stream.area = area
-        if bare, let area, let pixels = stream.frame() {
+        let secure = elements.filter { $0.role == "password" }.map { $0.frame.insetBy(dx: -4, dy: -4) }
+        stream.scope(to: area, hiding: secure)
+        if bare, let area = area?.intersection(bounds), !area.isEmpty, let pixels = stream.frame() {
             used = true
-            for t in await TextReader.read(pixels, display: bounds).prefix(250) where area.intersects(t.frame) {
+            for t in await TextReader.read(pixels, display: bounds, area: area).prefix(250)
+                where area.contains(t.frame) && !secure.contains(where: { $0.intersects(t.frame) }) {
                 let c = CGPoint(x: t.frame.midX, y: t.frame.midY)
                 let known = elements.contains { $0.frame.contains(c) && $0.frame.height < 80 && $0.label.contains(t.text) }
                 if !known { elements.append(ScreenElement(id: ax.id(forText: t.text, at: t.frame), role: "text", label: t.text, frame: t.frame)) }
             }
         }
-        return Observation(map: ScreenMap(app: app.localizedName ?? "", bundleID: bundle, window: r.window, display: bounds,
+        var map = ScreenMap(app: app.localizedName ?? "", bundleID: bundle, window: r.window, display: bounds,
                                           size: size, elements: elements, menus: r.menus, displayCount: count,
-                                          truncated: r.truncated),
-                           pid: pid, usedRecognition: used, needsEyes: readable < 12, windowFrame: r.windowFrame ?? windowFrame)
+                                          truncated: r.truncated)
+        map.selection = r.selection
+        return Observation(map: map, pid: pid, usedRecognition: used, needsEyes: readable < 12, windowFrame: r.windowFrame ?? windowFrame)
     }
 
     nonisolated static func modelSize(_ b: CGRect) -> CGSize {

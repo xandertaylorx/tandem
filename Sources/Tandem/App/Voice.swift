@@ -12,6 +12,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var level: Float = 0
     @Published var problem: String?
     var onUtterance: ((String) -> Void)?
+    var onCorrection: (() -> Void)?
     /// Development only: sees exactly what the recognizer is given.
     var onAudio: ((AVAudioPCMBuffer) -> Void)?
 
@@ -42,18 +43,31 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var round = 0
     private var loudest: Float = 0
     private var starting = false
+    private var session = 0
+    private var held = false
+    private var heldWords = ""
+    private var releasePending = false
+    private var releaseTask: Task<Void, Never>?
 
     override init() { super.init(); synth.delegate = self }
 
-    func toggle() { if listening { stop() } else { Task { await start() } } }
+    func toggle() { if listening || starting { stop() } else { Task { await start() } } }
 
-    func start() async {
+    func start(pushToTalk: Bool = false) async {
         guard !listening, !starting else { return }
+        session &+= 1
+        let mine = session
+        held = pushToTalk
+        heldWords = ""
+        releasePending = false
         starting = true
-        defer { starting = false }
+        defer { if session == mine { starting = false } }
         problem = nil
         let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
-        guard await AVCaptureDevice.requestAccess(for: .audio) else { deny("Microphone", "Privacy_Microphone"); return }
+        guard session == mine else { return }
+        let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        guard session == mine else { return }
+        guard allowed else { deny("Microphone", "Privacy_Microphone"); return }
         guard speech == .authorized else { deny("Speech Recognition", "Privacy_SpeechRecognition"); return }
         guard let recognizer, recognizer.isAvailable else { problem = "Speech recognition is not available for your language."; return }
         guard recognizer.supportsOnDeviceRecognition else {
@@ -64,6 +78,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         listening = true
         listen()
         listenForSilence()
+        if releasePending { release() }
     }
 
     private func deny(_ what: String, _ pane: String) {
@@ -96,24 +111,34 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func listen() {
+        pause?.cancel()
         round += 1
         let mine = round
         task?.cancel()
-        partial = ""
+        partial = heldWords
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.requiresOnDeviceRecognition = true
         r.shouldReportPartialResults = true
-        r.contextualStrings = ["Photo Booth", "rock paper scissors", "circle", "highlight", "Tandem"]
+        r.contextualStrings = ["Photo Booth", "rock paper scissors", "circle", "highlight", "Tandem",
+                               "show grid", "click grid", "grid back", "show numbers", "select text", "watch for text"]
         feed.use(r)
         task = recognizer?.recognitionTask(with: r) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString, failed = error != nil
+            let text = result?.bestTranscription.formattedString, ended = error != nil || result?.isFinal == true
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.round == mine, self.listening else { return }
-                    if let text, !text.isEmpty, text != self.partial { self.heard(text) }
+                    if let text, !text.isEmpty {
+                        let words = self.heldWords.isEmpty ? text : self.heldWords + " " + text
+                        if words != self.partial { self.heard(words) }
+                    }
                     // Recognition ends by itself after long silences; begin again.
-                    if failed {
-                        Task { try? await Task.sleep(for: .milliseconds(150)); if self.round == mine, self.listening { self.flush(); self.listen() } }
+                    if ended && !self.releasePending {
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(150))
+                            guard self.round == mine, self.listening, !self.releasePending else { return }
+                            if self.held { self.heldWords = self.partial } else { self.flush() }
+                            if self.listening { self.listen() }
+                        }
                     }
                 }
             }
@@ -123,28 +148,57 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func heard(_ text: String) {
         partial = text
         pause?.cancel()
-        let quick = Instant.parse(text) != nil
+        let normalized = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if ["actually", "wait", "hold on", "no", "pause", "instead", "stop"].contains(normalized) ||
+           ["actually ", "wait ", "no, ", "instead "].contains(where: { normalized.hasPrefix($0) }) {
+            onCorrection?()
+        }
+        guard !releasePending else { return }
+        let action = Instant.parse(text)
+        let urgent = action == .stop || ["pause", "hold on", "pause task"].contains(normalized)
+        guard !held || urgent else { return }
+        // Dictation and replacements need a full pause. A partial phrase must never be committed as an edit.
+        let quick: Bool
+        switch action {
+        case .showNumbers, .clickLabel, .markLabel: quick = true
+        case .run(let commands):
+            quick = commands.allSatisfy { command in
+                switch command { case .scroll, .clear: return true; default: return false }
+            }
+        default: quick = false
+        }
         pause = Task {
-            try? await Task.sleep(for: .milliseconds(quick ? 350 : 750))
+            try? await Task.sleep(for: .milliseconds(urgent ? 100 : quick ? 320 : 750))
             guard !Task.isCancelled, listening else { return }
             flush()
-            listen()
+            if listening { listen() }
         }
+    }
+
+    func keepListening() {
+        held = false
+        if !partial.isEmpty { heard(partial) }
     }
 
     /// Sends what has been heard so far, so nothing is lost when recognition restarts.
     private func flush() {
         pause?.cancel()
         let text = partial
+        heldWords = ""
         partial = ""
         if !text.isEmpty { onUtterance?(text) }
     }
 
     /// Letting go of the talk key: hear the last word out, send it, and stop listening.
     func release() {
+        releasePending = true
+        pause?.cancel()
         guard listening else { return }
-        Task {
+        let mine = session
+        releaseTask?.cancel()
+        releaseTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, session == mine, listening else { return }
             let text = partial
             stop()
             if !text.isEmpty { onUtterance?(text) }
@@ -152,6 +206,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        session &+= 1
+        starting = false
+        releaseTask?.cancel()
+        releasePending = false
+        held = false
+        heldWords = ""
         guard listening else { return }
         listening = false
         round += 1

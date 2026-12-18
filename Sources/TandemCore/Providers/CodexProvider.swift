@@ -104,6 +104,8 @@ public actor CodexProvider: ModelProvider {
             try await startThread()
         }
         if running { await waitForTurnEnd() }
+        try Task.checkCancellation()
+        guard let threadID else { throw ProviderError("The Codex conversation ended. Try again.") }
         var input: [[String: Any]] = []
         for image in turn.images {
             input.append(["type": "image", "url": "data:image/jpeg;base64," + image.base64EncodedString()])
@@ -115,19 +117,18 @@ public actor CodexProvider: ModelProvider {
         running = true
         turnID = nil
         do {
-            let r = try await request("turn/start", ["threadId": threadID!, "input": input, "effort": "low"])
+            let r = try await request("turn/start", ["threadId": threadID, "input": input, "effort": "low"])
             if turnID == nil { turnID = (r["turn"] as? [String: Any])?["id"] as? String }
             // Cancelled while the request was in flight.
             if current == nil, running { interrupt() }
         } catch {
-            running = false
-            current = nil
+            shutdown()
             throw error
         }
         return stream
     }
 
-    private func request(_ method: String, _ params: [String: Any], limit: Double? = nil) async throws -> [String: Any] {
+    private func request(_ method: String, _ params: [String: Any], limit: Double? = 30) async throws -> [String: Any] {
         guard let p = process else { throw ProviderError("Codex is not running.") }
         nextID += 1
         let id = nextID
@@ -156,6 +157,8 @@ public actor CodexProvider: ModelProvider {
             return
         }
         let params = m["params"] as? [String: Any] ?? [:]
+        if let incoming = params["threadId"] as? String, incoming != threadID { return }
+        if let turnID, let incoming = params["turnId"] as? String, incoming != turnID { return }
         switch method {
         case "turn/started":
             turnID = (params["turn"] as? [String: Any])?["id"] as? String
@@ -207,7 +210,12 @@ public actor CodexProvider: ModelProvider {
     }
 
     private func waitForTurnEnd() async {
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled, finishedTurn != nil { shutdown() }
+        }
         await withCheckedContinuation { finishedTurn = $0 }
+        timeout.cancel()
     }
 
     public func shutdown() {
@@ -218,5 +226,8 @@ public actor CodexProvider: ModelProvider {
         fail(ProviderError("Stopped."))
     }
 
-    public func takeForgotten() -> Bool { defer { forgotten = false }; return forgotten }
+    public func takeForgotten() -> Bool {
+        defer { forgotten = false }
+        return forgotten || sent > 600_000 || process?.isRunning != true || threadID == nil
+    }
 }

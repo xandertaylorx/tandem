@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import TandemCore
 
-struct AXKey: Hashable {
+struct AXKey: Hashable, @unchecked Sendable {
     let element: AXUIElement
     static func == (a: AXKey, b: AXKey) -> Bool { CFEqual(a.element, b.element) }
     func hash(into h: inout Hasher) { h.combine(CFHash(element)) }
@@ -49,6 +49,7 @@ final class AXReader: @unchecked Sendable {
         var elements: [ScreenElement] = []
         var menus: [String] = []
         var truncated = false
+        var selection = ""
     }
 
     private let queue = DispatchQueue(label: "tandem.ax", qos: .userInteractive)
@@ -161,6 +162,11 @@ final class AXReader: @unchecked Sendable {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.4)
         var r = Result()
+        if let focus = app.child(kAXFocusedUIElementAttribute),
+           focus.text(kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
+           let text = focus.text(kAXSelectedTextAttribute) {
+            r.selection = String(text.prefix(1200))
+        }
         var walk = Walk(deadline: CFAbsoluteTimeGetCurrent() + 0.35)
 
         // An open menu is what the user sees first, so it goes first.
@@ -289,7 +295,36 @@ final class AXReader: @unchecked Sendable {
 
     // MARK: Focus
 
-    struct Focus: Sendable { var label = ""; var secure = false; var editable = false }
+    /// A coordinate can land on an icon inside a button. Prefer the actionable ancestor's label.
+    func label(at point: CGPoint, pid: pid_t) async -> String {
+        await perform {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.2)
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { return "" }
+            var first = ""
+            for _ in 0..<4 {
+                guard let node = hit else { break }
+                let role = node.role
+                if ["AXWindow", "AXApplication", "AXWebArea"].contains(role) { break }
+                let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+                    .compactMap { node.text($0) }.first { !$0.isEmpty } ?? ""
+                if !label.isEmpty {
+                    if first.isEmpty { first = label }
+                    if ["AXButton", "AXLink", "AXMenuItem", "AXCheckBox"].contains(role) { return label }
+                }
+                hit = node.child(kAXParentAttribute)
+            }
+            return first
+        }
+    }
+
+    struct Focus: Sendable {
+        var label = ""
+        var secure = false
+        var editable = false
+        var identity: AXKey?
+    }
 
     func focus(pid: pid_t) async -> Focus {
         await withCheckedContinuation { c in
@@ -301,9 +336,55 @@ final class AXReader: @unchecked Sendable {
                 let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
                     .compactMap { e.text($0) }.first { !$0.isEmpty } ?? ""
                 c.resume(returning: Focus(label: label, secure: e.text(kAXSubroleAttribute) == kAXSecureTextFieldSubrole,
-                                          editable: ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)))
+                                          editable: ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role),
+                                          identity: AXKey(element: e)))
             }
         }
+    }
+
+    /// Select in the existing editor without disturbing the clipboard or replacing the entire document.
+    func select(_ phrase: String, in pid: pid_t, expected: AXKey?) async -> Outcome {
+        await mutate { cancelled in
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            guard !phrase.isEmpty, let field = app.child(kAXFocusedUIElementAttribute),
+                  AXKey(element: field) == expected, field.text(kAXSubroleAttribute) != kAXSecureTextFieldSubrole,
+                  let value = field.text(kAXValueAttribute) else { return .failed("focus a text editor first") }
+            let text = value as NSString
+            let match = text.range(of: phrase, options: .caseInsensitive)
+            guard match.location != NSNotFound else { return .failed("that phrase was not found in the focused editor") }
+            let tail = NSRange(location: NSMaxRange(match), length: text.length - NSMaxRange(match))
+            guard text.range(of: phrase, options: .caseInsensitive, range: tail).location == NSNotFound else {
+                return .failed("that phrase occurs more than once. Include a few surrounding words.")
+            }
+            var range = CFRange(location: match.location, length: match.length)
+            guard !cancelled(), let axRange = AXValueCreate(.cfRange, &range),
+                  AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, axRange) == .success,
+                  let selected = field.text(kAXSelectedTextAttribute),
+                  selected.caseInsensitiveCompare(phrase) == .orderedSame else {
+                return .failed("this editor could not select the exact phrase")
+            }
+            return .ok
+        }
+    }
+
+    // A dispatch queue does not inherit the caller's Task cancellation state. Check again
+    // immediately before a blocking AX write, including when lookup took several seconds.
+    private final class Cancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        func cancel() { lock.withLock { stopped = true } }
+        func check() -> Bool { lock.withLock { stopped } }
+    }
+
+    func mutate(_ work: @escaping @Sendable (() -> Bool) -> Outcome) async -> Outcome {
+        let cancellation = Cancellation()
+        return await withTaskCancellationHandler {
+            await perform {
+                guard !cancellation.check() else { return .failed("cancelled") }
+                return work(cancellation.check)
+            }
+        } onCancel: { cancellation.cancel() }
     }
 
     /// Runs blocking accessibility work off the main thread.

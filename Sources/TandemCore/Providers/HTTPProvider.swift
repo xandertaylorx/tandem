@@ -47,7 +47,7 @@ public actor HTTPProvider: ModelProvider {
     public func stream(_ turn: Turn) async throws -> AsyncThrowingStream<String, Error> {
         cancel()
         history.append(Message(role: "user", text: turn.text, images: turn.images))
-        prune()
+        prune(fullText: turn.fullText)
         generation += 1
         let mine = generation
         let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
@@ -71,18 +71,32 @@ public actor HTTPProvider: ModelProvider {
     }
 
     /// Dropping old screens breaks the provider's prompt cache, so it happens rarely and in bulk.
-    private func prune() {
+    private func prune(fullText: String?) {
         let size = history.reduce(0) { $0 + $1.text.count }
         let images = history.reduce(0) { $0 + $1.images.count }
-        guard size > budget || images > (config.kind.isLocal ? 2 : 16) else { return }
+        let trimText = size > budget || history.count > 60
+        guard trimText || images > (config.kind.isLocal ? 2 : 16) else { return }
         for i in history.indices.dropLast() {
             history[i].images = []
-            if size > budget, history[i].role == "user", let cut = history[i].text.range(of: "\nAPP ") {
+            if trimText, history[i].role == "user", let cut = history[i].text.range(of: "\nAPP ") {
                 history[i].text = history[i].text[..<cut.lowerBound] + "\n(earlier screen omitted)"
                 forgotten = true
             }
         }
-        if history.count > 60 { history.removeFirst(history.count - 40) }
+        if trimText, let fullText {
+            history[history.count - 1].text = fullText
+            forgotten = false
+        }
+        // Bound long games and watches even when the action summaries alone exceed the budget.
+        if trimText {
+            var remaining = budget, keep = 0
+            for message in history.reversed().prefix(40) {
+                if keep > 0 && message.text.count > remaining { break }
+                remaining -= message.text.count
+                keep += 1
+            }
+            history.removeFirst(history.count - keep)
+        }
         while let f = history.first, f.role != "user" { history.removeFirst() }
     }
 

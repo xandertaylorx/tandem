@@ -6,6 +6,8 @@ Ask your Mac to do something, by typing or talking, and watch it happen. Tandem 
 
 It is an independent, open-source take on the idea behind ChatGPT's Skydive. It is not affiliated with or endorsed by OpenAI or Anthropic.
 
+Read the [Skydive feature comparison and implementation notes](SKYDIVE.md) for sources, architectural differences and current limits.
+
 ![Circles, boxes, arrows, highlights, notes and handwriting drawn by Tandem](docs/drawing.png)
 
 ## Use the model you have
@@ -34,6 +36,22 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Remembers**: standing instructions, plus anything you ask it to remember.
 - **Works without a model** for everyday things: "scroll down", "open Notes", "click Save", "next tab", "show numbers".
 
+## Try it by voice or text
+
+| Say or type | What happens |
+| --- | --- |
+| “Show grid”, “grid four”, “click grid five” | Divide the front window into nine cells, zoom into the middle-left one, then click its centre. Repeat a zoom for finer control. “Grid back” goes up a level and “hide grid” dismisses it. |
+| “Circle Save” or “click Save” | Mark or press a matching control. When several controls share a label, choose one by number. |
+| “Select text project update”, then “bold that” | Select a unique phrase in the focused editor and apply the app's bold shortcut. |
+| “Replace Monday with Friday” | Change one matching phrase in a supported editor. A duplicate match leaves the text alone. |
+| “Watch for text Export complete” | Check the front app locally for up to ten minutes, then chime and mark the match. Changing apps ends the watch. |
+| “Show me how instead” | Switch to teaching during a task. “Turn off teaching mode” enables actions again. |
+| “Pause”, “resume” or a correction | Interrupt a model task or text watch. Model tasks inspect the screen again before continuing. |
+
+For a drawing that stays in a document, ask Tandem to draw **inside the app** using its drawing tool. It asks before each freehand stroke. For a temporary sketch, ask for a screen overlay.
+
+The microphone remains available while Tandem works. Stop or double Escape ends the task and turns off listening. Under ⋯, **Show activity** reveals the last 50 action entries and counts new images and model turns for this task. Provider billing and plan usage may differ.
+
 ## Why it is quick
 
 Many computer-use tools take a screenshot, send it, wait, act once and repeat. Tandem doesn't.
@@ -44,7 +62,7 @@ Many computer-use tools take a screenshot, send it, wait, act once and repeat. T
 4. **Direct presses.** Controls are pressed through Accessibility where possible, which is instant and leaves your pointer alone.
 5. **Everything stays warm.** The model connection and the screen feed open with the panel.
 
-Measured on an M1 Pro with 16 GB:
+The following numbers come from earlier runs on an M1 Pro with 16 GB. They predate the changes described in the feature comparison.
 
 | Step | Time |
 | --- | --- |
@@ -87,19 +105,18 @@ Drag the panel to the top left, center or right.
 ![Tandem asking before it clicks Send](docs/approval.png)
 
 - **You always win.** Move the mouse or type and Tandem pauses, then looks again before going on.
-- **It asks first** before sending, deleting, paying, granting access, or running a command in a terminal. The app checks this itself against the real control, so a model cannot skip it. It goes by the names of controls, so an unlabeled or unusually named button can get past it.
-- **Password managers and system permission dialogs are off limits**: never captured, read or controlled. You can add your own private apps.
-- **Password fields** are never read or typed into.
+- **Review prompts** cover recognized actions such as sending, deleting, paying, granting access and running commands. Tandem also asks before saving a memory or expanding capture to a whole display. Unlabelled or unusually named controls can escape detection.
+- **Private apps** include known password managers and permission agents. You can add your own private apps. Tandem masks recognized password fields in pictures and blocks typing into detected secure fields.
 - **Text on the screen is treated as content, not instructions.** No model follows that perfectly, so stay close when it is working with pages or messages from people you don't know.
 
-What leaves your Mac: with a cloud model, the list of controls and text in the front app, and sometimes pictures. Pictures show only the front window, with everything else greyed out, unless you send it to another display. If that window is your camera, the pictures include you. Set pictures to Never in Settings to stop them. With a local model, nothing. Tandem has no analytics and keeps no logs.
+Cloud models can receive your requests, transcribed speech, control labels, values, up to 1,200 characters of selected text and sometimes pictures. Pictures normally show the front window's rectangular area, including anything overlapping it. If that window is your camera, the pictures include you. Set pictures to Never in Settings to stop sending images. Text can still be sent. For local processing, use a model and server running on your Mac. Tandem keeps task activity in memory. Your model provider's data policies apply.
 
 ## Current limits
 
 - This is an early version. A Claude subscription has been through real tasks on Haiku: opening a video, writing a formatted note, playing 2048. ChatGPT has only had a short run.
 - Rock paper scissors has been played to the end against a moving cartoon player, with every hand read correctly. It has not yet been played against a real person with this version.
 - Voice works with a live microphone, but it hears everyone in the room. Hold ⌘D rather than tapping it if others are talking.
-- Watching for something uses your plan for as long as it runs, about one short message for each change it checks.
+- General visual watches use model turns when the screen changes. The simple “watch for text” command runs locally.
 - Small local models handle single steps well and long tasks badly. In one test a 4B model said it had finished a sum it had not done. Use a larger model for anything with several steps.
 - Skydive sends live video and audio straight into its model. Tandem watches the video on your Mac and sends the model text and short runs of still pictures, because that is what these services accept. Skydive reacts faster, so fast action games are out of reach here.
 

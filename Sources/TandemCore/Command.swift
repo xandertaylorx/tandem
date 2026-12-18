@@ -25,6 +25,10 @@ public enum Command: Equatable, Sendable {
     case click(Target, ClickKind)
     case hover(Target)
     case drag(Target, Target)
+    /// A real mouse stroke in the front app, distinct from an overlay line.
+    case stroke([CGPoint])
+    case selectText(String)
+    case replaceText(String, String)
     case type(String)
     case fill(Target, String)
     case key(String)
@@ -36,6 +40,7 @@ public enum Command: Equatable, Sendable {
     case wait(Double)
     /// Wait up to some seconds for a change, looking no more often than every few seconds.
     case watch(Double, every: Double)
+    case awaitText(String, timeout: Double)
     case display(Int)
     /// See the screen: one picture, or everything that happens over some seconds.
     case look(Double)
@@ -59,7 +64,7 @@ public enum Command: Equatable, Sendable {
     /// True when the command touches the user's apps, as opposed to talking or drawing.
     public var controlsMac: Bool {
         switch self {
-        case .click, .hover, .drag, .type, .fill, .key, .hold, .scroll, .open, .url, .menu: return true
+        case .click, .hover, .drag, .stroke, .selectText, .replaceText, .type, .fill, .key, .hold, .scroll, .open, .url, .menu: return true
         default: return false
         }
     }
@@ -81,6 +86,9 @@ public enum Command: Equatable, Sendable {
         case .click(let t, .command): return "Command-click \(name(t))"
         case .hover(let t): return "Hover \(name(t))"
         case .drag(let a, let b): return "Drag \(name(a)) to \(name(b))"
+        case .stroke(let points): return "Draw in the app through \(points.count) points"
+        case .selectText(let phrase): return "Select “\(phrase.prefix(60))”"
+        case .replaceText(let old, let new): return "Replace “\(old.prefix(40))” with “\(new.prefix(40))”"
         case .type(let s): return "Type “\(s.prefix(40))”"
         case .fill(let t, let s): return "Fill \(name(t)) with “\(s.prefix(40))”"
         case .key(let k): return "Press \(k)"
@@ -91,6 +99,7 @@ public enum Command: Equatable, Sendable {
         case .menu(let p): return "Menu \(p.joined(separator: " › "))"
         case .wait: return "Wait"
         case .watch: return "Watch the screen"
+        case .awaitText(let phrase, _): return "Watch for “\(phrase.prefix(60))”"
         case .display(let n): return "Look at display \(n)"
         case .look: return "Look closely"
         case .mark(let k, let t, _): return "Draw \(k.rawValue) at \(name(t))"
@@ -147,6 +156,22 @@ public enum CommandParser {
             let next = tail.hasPrefix("to ") ? String(tail.dropFirst(3)) : tail
             guard let (b, _) = target(next) else { return nil }
             return .drag(a, b)
+        case "stroke":
+            let parts = rest.split(separator: " ")
+            guard (2...128).contains(parts.count) else { return nil }
+            var points = [CGPoint]()
+            for part in parts {
+                guard let n = numbers(String(part)), n.count == 2 else { return nil }
+                points.append(CGPoint(x: n[0], y: n[1]))
+            }
+            return .stroke(points)
+        case "selecttext":
+            let text = unquote(rest)
+            return text.isEmpty ? nil : .selectText(text)
+        case "replace":
+            let pair = rest.components(separatedBy: " => ").map(unquote)
+            guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else { return nil }
+            return .replaceText(pair[0], pair[1])
         case "type": return rest.isEmpty ? nil : .type(unescape(rest))
         case "fill":
             guard let (t, tail) = target(rest) else { return nil }
@@ -168,21 +193,27 @@ public enum CommandParser {
             let path = rest.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             return path.count < 2 ? nil : .menu(path)
-        case "wait": return rest.isEmpty ? .wait(1) : Double(rest).map { .wait(min(max($0, 0), 10)) }
+        case "wait": return rest.isEmpty ? .wait(1) : finite(rest).map { .wait(min(max($0, 0), 10)) }
+        case "awaittext":
+            let parts = rest.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let duration = finite(String(parts[0])), duration > 0 else { return nil }
+            let phrase = unquote(String(parts[1]))
+            return phrase.isEmpty ? nil : .awaitText(phrase, timeout: min(duration, 3600))
         case "watch":
-            let n = rest.split(separator: " ").map { Double($0) }
+            let n = rest.split(separator: " ").map { finite(String($0)) }
             if n.contains(nil) { return nil }
             return .watch(min(max((n.first ?? 30)!, 1), 3600), every: n.count > 1 ? min(max(n[1]!, 0), 600) : 0)
         case "hold":
             let p = rest.split(separator: " ").map(String.init)
             guard let k = p.first?.lowercased(), KeyCombo(k) != nil else { return nil }
-            return .hold(k, min(max(p.count > 1 ? Double(p[1]) ?? 1 : 1, 0.05), 10))
+            guard let duration = p.count > 1 ? finite(p[1]) : 1.0 else { return nil }
+            return .hold(k, min(max(duration, 0.05), 10))
         case "timer":
             let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard let s = p.first.flatMap(seconds), s > 0 else { return nil }
             return .timer(min(s, 86_400), p.count > 1 ? unquote(p[1]) : "")
-        case "pen": return Double(rest).map { .pen(min(max($0, 1), 60)) }
-        case "pause": return Double(rest).map { .pause(min(max($0, 0), 10)) }
+        case "pen": return finite(rest).map { .pen(min(max($0, 1), 60)) }
+        case "pause": return finite(rest).map { .pause(min(max($0, 0), 10)) }
         case "big": return .big(unquote(rest))
         case "count", "countdown":
             let parts = choices(rest)
@@ -194,8 +225,8 @@ public enum CommandParser {
             let p = rest.split(separator: " ", maxSplits: 2).map(String.init)
             guard p.count >= 2, let place = PinPlace(rawValue: p[1].lowercased().replacingOccurrences(of: "-", with: "")) else { return nil }
             return .pin(p[0].lowercased(), place, p.count > 2 ? unquote(p[2]).replacingOccurrences(of: "\\n", with: "\n") : "")
-        case "display": return Int(rest).map { .display($0) }
-        case "look": return rest.isEmpty ? .look(0) : Double(rest).map { .look(min(max($0, 0), 10)) }
+        case "display": return Int(rest).flatMap { $0 > 0 ? .display($0) : nil }
+        case "look": return rest.isEmpty ? .look(0) : finite(rest).map { .look(min(max($0, 0), 10)) }
         case "line":
             let pts = rest.split(separator: " ").compactMap { numbers(String($0)) }
                 .filter { $0.count == 2 }.map { CGPoint(x: $0[0], y: $0[1]) }
@@ -217,9 +248,14 @@ public enum CommandParser {
         }
     }
 
-    /// `90`, `5:00` or `1:30:00`.
+    private static func finite(_ text: String) -> Double? {
+        guard let value = Double(text), value.isFinite else { return nil }
+        return value
+    }
+
+    /// Seconds or a colon-separated duration.
     private static func seconds(_ s: String) -> Double? {
-        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { Double($0) }
+        let p = s.split(separator: ":", omittingEmptySubsequences: false).map { finite(String($0)) }
         return p.contains(nil) || p.count > 3 ? nil : p.reduce(0) { $0 * 60 + $1! }
     }
 
@@ -247,7 +283,7 @@ public enum CommandParser {
 
     private static func numbers(_ s: String) -> [Double]? {
         let parts = s.split(separator: ",", omittingEmptySubsequences: false)
-        let values = parts.compactMap { Double($0) }.filter(\.isFinite)
+        let values = parts.compactMap { Double($0) }.filter { $0.isFinite && abs($0) < 1e9 }
         return values.count == parts.count && !values.isEmpty ? values : nil
     }
 

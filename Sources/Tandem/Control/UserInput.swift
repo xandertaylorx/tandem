@@ -10,6 +10,9 @@ final class UserInput {
     private var lastEscape = Date.distantPast
     private var travel: CGFloat = 0
     private var travelStart = Date.distantPast
+    /// A model response can arrive long after the one-second busy interval expired.
+    private(set) var revision = 0
+    private(set) var interaction = 0
     /// Set while a task runs, so ordinary use is not tracked.
     var active = false { didSet { if active { lastInput = .distantPast; travel = 0 } } }
     var onStop: (() -> Void)?
@@ -30,12 +33,11 @@ final class UserInput {
     private func handle(_ e: NSEvent, own: Bool) {
         if e.cgEvent?.getIntegerValueField(.eventSourceUserData) == Actuator.signature { return }
         if e.type == .mouseMoved { onPointer?() }
-        guard active else { return }
         if e.type == .keyDown, e.keyCode == UInt16(kVK_Escape) {
-            if Date().timeIntervalSince(lastEscape) < 1 { onStop?() }
+            if !e.isARepeat, Date().timeIntervalSince(lastEscape) < 1 { onStop?() }
             lastEscape = Date()
-            return
         }
+        guard active else { return }
         // Using Tandem's own panel is not taking over.
         if own { return }
         if e.type == .mouseMoved {
@@ -44,8 +46,14 @@ final class UserInput {
             travel += abs(e.deltaX) + abs(e.deltaY)
             if travel < 16 { return }
         }
+        if e.type != .mouseMoved { interaction &+= 1 }
+        revision &+= 1
         lastInput = Date()
     }
 
     var busy: Bool { Date().timeIntervalSince(lastInput) < 1.0 }
+
+    /// Moving the pointer over to the approval button is expected. A click, key or scroll
+    /// in another app is a real intervention and still invalidates the proposed action.
+    func acceptPointerMovement() { lastInput = .distantPast }
 }

@@ -28,6 +28,7 @@ public struct ScreenMap: Sendable {
     public var menus: [String]
     public var displayCount: Int
     public var truncated: Bool
+    public var selection = ""
 
     public init(app: String, bundleID: String = "", window: String, display: CGRect, size: CGSize,
                 elements: [ScreenElement], menus: [String] = [], displayCount: Int = 1, truncated: Bool = false) {
@@ -65,12 +66,13 @@ public struct ScreenMap: Sendable {
     private var header: String {
         var s = "APP \(Self.clean(app, 60)) | WINDOW \(Self.clean(window, 100)) | SCREEN \(Int(size.width))x\(Int(size.height))"
         if displayCount > 1 { s += " | \(displayCount) DISPLAYS" }
+        if !selection.isEmpty { s += "\nSELECTED TEXT \"\(Self.clean(selection, 1200))\"" }
         return s
     }
 
     public func describe() -> String {
         var out = [header]
-        if !menus.isEmpty { out.append("MENUS " + menus.joined(separator: ", ")) }
+        if !menus.isEmpty { out.append("MENUS " + menus.map { Self.clean($0, 80) }.joined(separator: ", ")) }
         out += elements.map(line)
         if truncated { out.append("(more elements not listed; scroll or use look)") }
         return out.joined(separator: "\n")
@@ -78,7 +80,8 @@ public struct ScreenMap: Sendable {
 
     /// Only what changed since `old`, when that is meaningfully shorter than the whole map.
     public func describe(since old: ScreenMap?) -> String {
-        guard let old, old.bundleID == bundleID, old.display == display, old.size == size else { return describe() }
+        guard let old, old.bundleID == bundleID, old.display == display, old.size == size,
+              old.window == window, old.menus == menus, old.selection == selection else { return describe() }
         let before = Dictionary(old.elements.map { ($0.id, old.line($0)) }, uniquingKeysWith: { a, _ in a })
         let ids = Set(elements.map(\.id))
         let changed = elements.map(line).enumerated().filter { before[elements[$0.offset].id] != $0.element }.map(\.element)

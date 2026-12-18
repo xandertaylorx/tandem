@@ -44,19 +44,30 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         panel.contentView = host
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
+        agent.onStop = { [weak voice] in voice?.stop(); voice?.hush() }
         voice.onUtterance = { [weak self] text in self?.agent.submit(text) }
+        voice.onCorrection = { [weak self] in
+            guard let self, self.agent.approval == nil else { return }
+            self.agent.pause()
+        }
         // Hold ⌘D to talk and let go to send; tap it to keep listening.
-        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in
-            MainActor.assumeIsolated {
-                guard let self, let t = self.talkStarted, !e.modifierFlags.contains(.command) else { return }
-                self.talkStarted = nil
-                if Date().timeIntervalSince(t) > 0.5 { self.voice.release() }
-            }
+        NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyUp]) { [weak self] e in
+            MainActor.assumeIsolated { self?.endTalk(e) }
             return e
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyUp]) { [weak self] e in
+            MainActor.assumeIsolated { self?.endTalk(e) }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) ?? false } ? nil : e
         }
+    }
+
+    private func endTalk(_ event: NSEvent) {
+        guard let start = talkStarted,
+              (event.type == .keyUp ? event.keyCode == 2 : !event.modifierFlags.contains(.command)) else { return }
+        talkStarted = nil
+        if Date().timeIntervalSince(start) > 0.5 { voice.release() } else { voice.keepListening() }
     }
 
     private func handle(_ e: NSEvent) -> Bool {
@@ -64,7 +75,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "d" {
             guard !e.isARepeat else { return true }
             talkStarted = Date()
-            if voice.listening { voice.stop(); talkStarted = nil } else { Task { await voice.start() } }
+            if voice.listening { voice.stop(); talkStarted = nil } else { Task { await voice.start(pushToTalk: true) } }
             return true
         }
         if e.keyCode == 53 {
@@ -87,6 +98,9 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     }
 
     func hide() {
+        talkStarted = nil
+        agent.stop()
+        agent.observer.resetFeed()
         voice.stop()
         voice.hush()
         panel.orderOut(nil)
@@ -164,12 +178,14 @@ struct PanelView: View {
     @ObservedObject var voice: Voice
     @ObservedObject var settings: Settings
     @FocusState private var focused: Bool
+    @State private var showsActivity = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             bar
             if let p = voice.problem { note(p, Look.problem) }
             if let a = agent.approval { question(a) } else if !outcome.isEmpty { answer }
+            if showsActivity { activity }
         }
         .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.16), radius: 14, y: 6))
         .overlay(shape.strokeBorder(Look.line))
@@ -202,35 +218,80 @@ struct PanelView: View {
                 Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
                 if !(settings.catalog[settings.provider.rawValue] ?? []).isEmpty { ModelPicker(settings: settings).pickerStyle(.menu) }
                 Toggle("Show me how instead", isOn: $settings.guide)
+                Toggle("Show activity", isOn: $showsActivity)
+                Picker("Action speed", selection: $settings.speed) {
+                    ForEach(ActionSpeed.allCases) { Text($0.rawValue.capitalized).tag($0) }
+                }.pickerStyle(.menu)
                 Divider()
                 Button("New conversation", action: agent.newConversation)
                 Button("Clear drawings") { agent.overlay.clear() }
                 Divider()
                 Button("Settings…", action: controller.openSettings)
+                Button("Close Tandem panel", action: controller.hide)
             } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+            Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
+                .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D, or hold it while you speak)")
+                .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             if agent.running {
+                if agent.canPause || agent.phase == .suspended {
+                    let paused = agent.phase == .suspended
+                    Button {
+                        if paused { agent.resume() } else { agent.pause() }
+                    } label: {
+                        Image(systemName: paused ? "play.fill" : "pause.fill").font(.system(size: 12))
+                    }
+                    .buttonStyle(RoundButton(solid: false)).help(paused ? "Resume" : "Pause")
+                    .accessibilityLabel(paused ? "Resume" : "Pause")
+                }
                 Button(action: agent.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
                     .buttonStyle(RoundButton(solid: true)).help("Stop (Esc twice)").accessibilityLabel("Stop")
-            } else {
-                Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                    .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D, or hold it while you speak)")
-                    .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             }
         }
         .padding(.leading, 13).padding(.trailing, 9).frame(height: 48)
     }
 
     private var prompt: String {
-        if voice.listening { return voice.partial.isEmpty ? "Listening…" : voice.partial }
+        if voice.listening && !voice.partial.isEmpty { return voice.partial }
+        if !agent.watchStatus.isEmpty { return agent.watchStatus }
         switch agent.phase {
-        case .idle: return settings.guide ? "What should I show you?" : "What should I do?"
+        case .idle: return voice.listening ? "Listening…" : settings.guide ? "What should I show you?" : "What should I do?"
         case .thinking: return agent.log.last?.text ?? "Thinking…"
         case .acting: return agent.log.last?.text ?? "Working…"
         case .paused: return "Paused while you use the Mac"
+        case .suspended: return "Paused"
         case .approval: return "Waiting for you"
         case .watching: return "Your turn. I’m watching."
         }
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack {
+                Text("Task activity").fontWeight(.semibold)
+                Spacer()
+                Text("\(agent.turns) model turns · \(agent.picturesSent) new images")
+                    .monospacedDigit().foregroundStyle(Look.quiet)
+            }
+            if agent.log.isEmpty {
+                Text("No app actions yet").foregroundStyle(Look.quiet)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(agent.log.suffix(50).reversed()) { entry in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Image(systemName: entry.failed ? "exclamationmark.circle" : "arrow.turn.down.right")
+                                    .foregroundStyle(entry.failed ? Look.problem : Look.quiet)
+                                Text(entry.text).lineLimit(3).textSelection(.enabled)
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: min(140, CGFloat(agent.log.count) * 34))
+            }
+        }
+        .font(.system(size: 12)).foregroundStyle(Look.text)
+        .padding(.horizontal, 18).padding(.bottom, 16)
     }
 
     /// What to leave on show: the reply, or the last thing done if there was no reply.
@@ -254,7 +315,10 @@ struct PanelView: View {
 
     private func question(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Look.text).fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Look.text)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Button("Go ahead") { agent.decide(true) }.buttonStyle(PillButton(solid: true))
                 Button("Don’t") { agent.decide(false) }.buttonStyle(PillButton(solid: false))

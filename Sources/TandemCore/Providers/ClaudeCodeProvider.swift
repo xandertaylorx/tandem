@@ -122,5 +122,8 @@ public actor ClaudeCodeProvider: ModelProvider {
     }
 
     public func shutdown() { stop() }
-    public func takeForgotten() -> Bool { defer { forgotten = false }; return forgotten }
+    public func takeForgotten() -> Bool {
+        defer { forgotten = false }
+        return forgotten || sent > 600_000 || process?.isRunning != true
+    }
 }

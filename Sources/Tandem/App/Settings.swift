@@ -96,7 +96,8 @@ final class Settings: ObservableObject {
         ["haiku": "Haiku (quickest)", "sonnet": "Sonnet", "opus": "Opus (most capable)"][model] ?? model
     }
 
-    var systemPrompt: String { Prompt.system(instructions: instructions, memory: memory, guide: guide) }
+    // Teaching is a per-turn choice so switching modes keeps the current conversation.
+    var systemPrompt: String { Prompt.system(instructions: instructions, memory: memory, guide: false) }
 }
 
 enum Keychain {
