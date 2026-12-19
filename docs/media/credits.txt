@@ -1,0 +1,6 @@
+Demo photographs from Unsplash (https://unsplash.com/license)
+
+sky.webp       https://unsplash.com/photos/qPegD_37eQw
+namib.webp     https://unsplash.com/photos/nt66_G8DCBM
+ripples.webp   https://unsplash.com/photos/ErlvFsLNaos
+valley.webp    https://unsplash.com/photos/k0S8YtMc8R4

@@ -16,7 +16,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono&family=Host+Grotesk:wght@300..600&family=Reenie+Beanie&display=swap">
+<link rel="preload" href="media/namib.webp" as="image">
 <link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="demos.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -24,13 +26,39 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="cur" viewBox="0 0 13 20"><path d="M1 1v15.200l3.700-3.500 2.500 5.900 2.600-1.100-2.500-5.800h4.900z"/></symbol>
   <symbol id="mic" viewBox="0 0 16 16"><path d="M8 1.500a2 2 0 0 0-2 2v4a2 2 0 0 0 4 0v-4a2 2 0 0 0-2-2zM3.700 7.300a4.300 4.300 0 0 0 8.600 0M8 11.600v2.600" fill="none" stroke="currentColor" stroke-width="1.200" stroke-linecap="round"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="deck" viewBox="0 0 24 24"><path d="M3 4h18M5 4v12h14V4M12 16v5m-4 0h8"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V9h3v11zm7 0V4h3v16zm7 0v-7h3v7z"/></symbol>
+  <symbol id="mail" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 6l9 7 9-7"/></symbol>
+  <symbol id="wifi" viewBox="0 0 24 24"><path d="M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 19v.2"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><path d="M16.5 16.5 21 21M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 12h8m-4-4v8"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></symbol>
+  <symbol id="text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16m-4 0h8"/></symbol>
+  <symbol id="shape" viewBox="0 0 24 24"><path d="M12 13H3V4h11v5M21 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0"/></symbol>
+  <symbol id="photo" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0"/></symbol>
+  <symbol id="brush" viewBox="0 0 24 24"><path d="M8 14 19 3q2-1 2 2L11 17M8 14c-4-1-3 5-6 6 5 2 11 0 9-3z"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M3 15h18M9 4v16"/></symbol>
+  <symbol id="icon-compose" viewBox="0 0 24 24"><path d="M13 4H4v16h16v-9M18 3l3 3-9 9-4 1 1-4z"/></symbol>
+  <symbol id="type" viewBox="0 0 24 24"><path d="M2 19 8 5l6 14M4 14h8M16 11c6-3 6 0 6 8m0-5c-9-1-8 8 0 4"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M3 6l2 2 4-5M12 6h9M4 13h2m6 0h9M4 20h2m6 0h9"/></symbol>
+  <symbol id="icon-reply" viewBox="0 0 24 24"><path d="M10 5 3 12l7 7v-5c5 0 8 0 11 4-1-7-4-9-11-9z"/></symbol>
+  <symbol id="forward" viewBox="0 0 24 24"><path d="M14 5l7 7-7 7v-5c-5 0-8 0-11 4 1-7 4-9 11-9z"/></symbol>
+  <symbol id="inbox" viewBox="0 0 24 24"><path d="M3 12l4-8h10l4 8v7H3zM3 12h5l2 3h4l2-3h5"/></symbol>
+  <symbol id="star" viewBox="0 0 24 24"><path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/></symbol>
+  <symbol id="draft" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM14 3v5h5"/></symbol>
+  <symbol id="icon-send" viewBox="0 0 24 24"><path d="M3 10 21 3l-6 18-4-8zM11 13 21 3"/></symbol>
+  <symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+  <symbol id="next-icon" viewBox="0 0 24 24"><path d="M5 4v16l12-8zm14 0v16"/></symbol>
 </svg>
 
 <header class="nav">
   <div class="wrap">
     <a class="brand" href="#main" aria-label="Tandem, top of page"><span class="mark" aria-hidden="true"><svg><use href="#cur"/></svg><svg><use href="#cur"/></svg></span>Tandem</a>
     <nav aria-label="Sections">
-      <a href="#models">Models</a><a href="#how">How it works</a><a href="#control">Control</a>
+      <a href="#demos">Demos</a><a href="#performance">Performance</a><a href="#models">Models</a><a href="#how">How it works</a>
     </nav>
     <div class="actions"><a class="pill light" href="https://github.com/xandertaylorx/tandem">GitHub</a><a class="pill" href="#install">Install</a></div>
   </div>
@@ -38,76 +66,172 @@
 
 <main id="main">
   <section class="hero wrap">
-    <h1>A second cursor<br>for your Mac</h1>
-    <div class="lede">
-      <p>Say what you want done. Tandem reads the screen, then clicks, types and draws right beside you, using the Claude, ChatGPT or local model you already have.</p>
+    <h1>A second cursor for your Mac</h1>
+    <p>Speak or type and watch Tandem click, write and draw across your apps.<br> Free and open source. Bring your own model.</p>
+    <div class="cta">
+      <a class="pill big" href="#install">Install Tandem <svg class="ico"><use href="#download"/></svg></a>
+      <a class="pill light big" href="https://github.com/xandertaylorx/tandem">View on GitHub <svg class="ico"><use href="#external"/></svg></a>
     </div>
-    <div class="cta"><a class="pill big" href="#install">Install Tandem</a><a class="pill light big" href="https://github.com/xandertaylorx/tandem">View source</a></div>
   </section>
 
-  <section class="wrap" aria-label="See what it does">
-    <div class="stage">
-      <div class="tabs" role="tablist" aria-label="Examples">
-        <button role="tab" id="t-do" aria-controls="scene" aria-selected="true">Does it</button>
-        <button role="tab" id="t-show" aria-controls="scene" aria-selected="false" tabindex="-1">Shows you</button>
-        <button role="tab" id="t-talk" aria-controls="scene" aria-selected="false" tabindex="-1">Listens</button>
-        <button role="tab" id="t-play" aria-controls="scene" aria-selected="false" tabindex="-1">Plays along</button>
+  <section class="wrap stage" id="demos" aria-label="Interactive product demos">
+    <div class="tabs" role="tablist" aria-label="Choose a demo">
+      <button role="tab" id="t-slides" aria-controls="scene" aria-selected="true"><svg class="ico"><use href="#deck"/></svg>Design a slide</button>
+      <button role="tab" id="t-budget" aria-controls="scene" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#chart"/></svg>Check a budget</button>
+      <button role="tab" id="t-notes" aria-controls="scene" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#mic"/></svg>Edit by voice</button>
+      <button role="tab" id="t-mail" aria-controls="scene" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#mail"/></svg>Reply in Mail</button>
+    </div>
+    <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-slides" aria-describedby="desc" tabindex="0">
+      <div class="menu-strip" aria-hidden="true">
+        <b id="app-name">Keynote</b> <span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
+        <svg class="ico"><use href="#wifi"/></svg><svg class="ico"><use href="#search"/></svg><span>Thu 9:41 AM</span>
       </div>
-      <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-do">
-        <div class="panel" id="panel" aria-hidden="true">
-          <div class="bar"><svg class="c"><use href="#cur"/></svg><span id="ptext" class="hint">What should I do?</span><span class="dots">•••</span><span class="round" id="pbtn"><svg><use href="#mic"/></svg></span></div>
-          <div class="more" id="pmore"><div><p id="pq"></p><span class="pill sm" id="yes">Go ahead</span><span class="pill sm soft">Don’t</span></div></div>
+      <div class="panel" id="panel">
+        <div class="bar" aria-hidden="true"><svg class="c"><use href="#cur"/></svg><span id="ptext">Center the title and add a subtitle.</span><span class="dots">•••</span>
+          <span class="voice-bars" id="wave" hidden><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="round" id="pbtn"><svg><use href="#mic"/></svg></span>
         </div>
+        <div id="decision" hidden>
+          <p>Click “Send” in Mail?</p>
+          <button class="pill sm" id="yes">Go ahead</button><button class="pill sm soft" id="no">Keep draft</button>
+        </div>
+      </div>
 
-        <div class="win" data-scene="do" aria-hidden="true">
-          <div class="title"><i></i><i></i><i></i><b>Mail</b></div>
-          <div class="mail">
-            <div class="from"><span class="av">M</span><div><b>Maya Lindqvist</b><small>Thursday?</small></div><span class="btn" id="reply">Reply</span></div>
-            <p>Are you free Thursday at 10 to go over the launch plan? Happy to come to you.</p>
-            <div class="compose" id="compose"><span id="typed"></span><span class="btn dark" id="send">Send</span></div>
+      <div class="win slides" data-scene="slides" aria-hidden="true">
+        <div class="title"><i></i><i></i><i></i><b>Field Journal</b><span class="tool"><svg><use href="#plus"/></svg>Add Slide</span><span class="tool"><svg><use href="#play"/></svg>Play</span><span class="tool" id="insert"><svg><use href="#text"/></svg>Text</span><span class="tool"><svg><use href="#shape"/></svg>Shape</span><span class="tool"><svg><use href="#photo"/></svg>Media</span><span class="tool"><svg><use href="#brush"/></svg>Format</span></div>
+        <div class="workspace">
+          <div class="navigator">
+            <div><span>1</span><div class="thumb"><em>Dune Studies</em></div></div>
+            <div><span>2</span><div class="thumb"><em>Form</em></div></div>
+            <div><span>3</span><div class="thumb"><em>Light</em></div></div>
+            <div><span>4</span><div class="thumb"><em>Field notes</em></div></div>
+          </div>
+          <div class="canvas">
+            <div class="cover">
+              <div class="folio">FIELD JOURNAL <span>01 / 04</span></div>
+              <div id="cover-title">Dune Studies<i></i><i></i><i></i><i></i></div>
+              <div id="subline"></div>
+              <div class="folio lower">NAMIBIA <span>24°44′ S &nbsp; 15°17′ E</span></div>
+              <div id="guide" hidden></div>
+            </div>
           </div>
         </div>
+      </div>
 
-        <div class="win" data-scene="show" aria-hidden="true" hidden>
-          <div class="title"><i></i><i></i><i></i><b>Budget</b></div>
+      <div class="win budget" data-scene="budget" aria-hidden="true" hidden>
+        <div class="title"><i></i><i></i><i></i><b>Studio budget</b><span class="tool"><svg><use href="#grid"/></svg>Table</span><span class="tool"><svg><use href="#chart"/></svg>Chart</span><span class="tool"><svg><use href="#text"/></svg>Text</span><span class="tool"><svg><use href="#brush"/></svg>Format</span></div>
+        <div class="sheet">
+          <h3>Autumn production</h3>
           <table>
-            <tr><th>Month</th><th>Planned</th><th>Spent</th></tr>
-            <tr><td>August</td><td>$1,800</td><td>$1,722</td></tr>
-            <tr><td>September</td><td>$1,800</td><td>$1,795</td></tr>
-            <tr><td>October</td><td>$1,800</td><td><span id="over">$2,040</span></td></tr>
-            <tr><td>November</td><td>$1,800</td><td>$1,690</td></tr>
-            <tr><td>December</td><td>$2,200</td><td>$1,310</td></tr>
+            <thead><tr><th>Category</th><th>Planned</th><th>Actual</th><th>Remaining</th></tr></thead>
+            <tbody>
+              <tr><td>Travel</td><td>$2,100</td><td>$1,840</td><td>$260</td></tr>
+              <tr><td>Equipment</td><td>$1,600</td><td>$1,475</td><td>$125</td></tr>
+              <tr><td>Photography</td><td>$1,800</td><td id="actual">$2,040</td><td><span id="over">−$240</span></td></tr>
+              <tr><td>Location</td><td>$1,200</td><td>$1,100</td><td>$100</td></tr>
+              <tr><td>Editing</td><td>$2,200</td><td>$2,160</td><td>$40</td></tr>
+            </tbody>
+            <tfoot><tr><td>Total</td><td>$8,900</td><td>$8,615</td><td>$285</td></tr></tfoot>
           </table>
+          <div id="annotation">Photography ran $240 over budget.</div>
         </div>
-
-        <div class="win" data-scene="talk" aria-hidden="true" hidden>
-          <div class="title"><i></i><i></i><i></i><b>Invoice 118</b></div>
-          <div class="doc"><div id="scroll">
-            <h4>Studio Norr</h4><p>Invoice 118, due 9 January</p>
-            <dl><dt>Brand identity</dt><dd>$3,200</dd><dt>Website design</dt><dd>$4,600</dd><dt>Photography</dt><dd>$1,150</dd><dt>Illustration</dt><dd>$900</dd><dt>Print setup</dt><dd>$340</dd><dt>Subtotal</dt><dd>$10,190</dd><dt>Tax</dt><dd>$1,019</dd></dl>
-            <p class="total"><span id="total">Total $11,209</span></p>
-          </div></div>
-        </div>
-
-        <div class="win" data-scene="play" aria-hidden="true" hidden>
-          <div class="title"><i></i><i></i><i></i><b>Photo Booth</b></div>
-          <div class="cam" id="cam">
-            <div class="player" id="player"><span class="face">🧑🏽</span><span class="fist" id="fist">✊🏽</span><b class="badge" id="badge">Sam</b></div>
-            <span class="score" id="score">Sam 1 · Tandem 1</span><span class="call" id="call"></span>
-          </div>
-        </div>
-
-        <svg class="ink" id="ink" aria-hidden="true"></svg>
-        <span class="hand" id="hand" aria-hidden="true"></span>
-        <svg class="cursor you" id="you" aria-hidden="true"><use href="#cur"/></svg>
-        <svg class="cursor it" id="it" aria-hidden="true"><use href="#cur"/></svg>
-        <p class="sr" id="desc"></p>
       </div>
-      <div class="under"><span>An illustration of the app, not a recording.</span><button class="pill light" id="replay">Replay</button></div>
-    </div>
-  </section>
 
+      <div class="win notes" data-scene="notes" aria-hidden="true" hidden>
+        <div class="title"><i></i><i></i><i></i><b>Notes</b><svg><use href="#icon-compose"/></svg><svg id="format"><use href="#type"/></svg><svg><use href="#list"/></svg><svg><use href="#grid"/></svg><svg><use href="#search"/></svg></div>
+        <div class="split">
+          <div class="sidebar"><strong>All Notes</strong>
+            <div class="selected"><b>Desert shoot</b><small>9:41 AM &nbsp; The crew…</small></div>
+            <div><b>Location ideas</b><small>Yesterday &nbsp; Dunes…</small></div>
+            <div><b>Packing list</b><small>Tuesday &nbsp; Camera…</small></div>
+            <div><b>Travel details</b><small>Monday &nbsp; Flight…</small></div>
+          </div>
+          <article>
+            <small>Today at 9:41 AM</small>
+            <h3>Desert shoot</h3>
+            <p>The crew meets on <span id="day">Monday</span> at sunrise.</p>
+            <p>Meet at the lodge for coffee before we head out to the dunes.</p>
+            <h4>Shot list</h4>
+            <div class="checklist"><span>First light on the ridge</span><span>Wide landscape shots</span><span>Close-ups of sand patterns</span></div>
+          </article>
+        </div>
+      </div>
+
+      <div class="win mail" data-scene="mail" aria-hidden="true" hidden>
+        <div class="title"><i></i><i></i><i></i><b>Inbox</b><svg><use href="#icon-compose"/></svg><svg id="reply"><use href="#icon-reply"/></svg><svg><use href="#forward"/></svg><svg><use href="#search"/></svg></div>
+        <div class="split">
+          <div class="sidebar">
+            <strong>Mailboxes</strong>
+            <div class="selected"><svg><use href="#inbox"/></svg>Inbox</div>
+            <div><svg><use href="#star"/></svg>Flagged</div>
+            <div><svg><use href="#draft"/></svg>Drafts</div>
+            <div><svg><use href="#icon-send"/></svg>Sent</div>
+          </div>
+          <article>
+            <div class="sender"><span>ML</span><div><b>Maya Lindqvist</b><small>To me</small></div><small>9:32 AM</small></div>
+            <h3>Friday review</h3>
+            <p>Are you free Friday at 10 to review the new cover slides? I’ll bring the prints.</p>
+            <div class="compose" id="compose"><span id="typed"></span><span id="send">Send</span></div>
+          </article>
+        </div>
+      </div>
+
+      <svg class="ink" aria-hidden="true"><path id="circle" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/></svg>
+      <div id="pointer" aria-hidden="true"><svg><use href="#cur"/></svg></div>
+      <p class="sr" id="desc">Tandem centers the title on a cover slide and adds a subtitle.</p>
+    </div>
+    <div class="player">
+      <button id="toggle-play" aria-label="Pause demo"><svg class="ico"><use id="toggle-icon" href="#pause"/></svg></button>
+      <input type="range" id="timeline" aria-label="Demo position" min="0" max="1000" value="0" step="1">
+      <span id="time">0:00 / 0:09</span>
+      <button id="replay" aria-label="Replay demo" title="Replay demo"><svg class="ico"><use href="#again"/></svg></button>
+      <button id="next" aria-label="Next demo" title="Next demo"><svg class="ico"><use href="#next-icon"/></svg></button>
+    </div>
+    <p class="demo-caption"><span id="summary">Center a title and add a subtitle in Keynote.</span><span>Interactive simulation</span></p>
+    <div class="sr" id="notice" role="status"></div>
+  </section>
   <div class="frame wrap">
+    <section id="performance" class="sect">
+      <div class="head"><h2>How quickly does<br>Tandem respond?</h2>
+        <p>Some commands run entirely on your Mac. For tasks that need a model, Tandem can start acting while the rest of the answer is still arriving.</p>
+      </div>
+      <dl class="metrics">
+        <div><dt>Read a window after warm-up</dt><dd>19–77 <small>ms</small></dd></div>
+        <div><dt>Save or type without a model</dt><dd>54–64 <small>ms</small></dd></div>
+        <div><dt>Click a numbered control, including cursor travel</dt><dd>458 <small>ms</small></dd></div>
+      </dl>
+      <div class="bench">
+        <div class="benchmark-head"><h3>Tasks with a model</h3><span>First action</span><span>Finished</span></div>
+        <div class="result">
+          <p>Point out dark mode<small>Claude Haiku</small></p>
+          <div class="track" aria-hidden="true" style="--start:26%;--end:40%"></div><b>1.3 s</b><b>2.0 s</b>
+        </div>
+        <div class="result">
+          <p>Circle the multiply button<small>Ollama · Qwen3 4B Instruct</small></p>
+          <div class="track" aria-hidden="true" style="--start:34%;--end:38%"></div><b>1.7 s</b><b>1.9 s</b>
+        </div>
+        <div class="result">
+          <p>Play a video from YouTube search<small>Claude Haiku</small></p>
+          <div class="track" aria-hidden="true" style="--start:38%;--end:82%"></div><b>1.9 s</b><b>4.1 s</b>
+        </div>
+        <div class="axis" aria-hidden="true"><span>0 s</span><span>1 s</span><span>2 s</span><span>3 s</span><span>4 s</span><span>5 s</span></div>
+      </div>
+      <p class="fine">Earlier single runs on an M1 Pro with 16 GB of memory. These measurements predate the latest update. Results vary by model, connection and app. <a href="https://github.com/xandertaylorx/tandem/blob/446193cd2a453a5f6244435a6fe1b524a1adcc55/README.md#why-it-is-quick">See original timings ↗</a></p>
+    </section>
+
+    <section id="precision" class="sect">
+      <div class="head"><h2>Point with<br>your voice</h2><p>In Tandem, say “show grid” to divide a window into nine targets. Try the simulation below. Choose a number to narrow the grid, then a second number to click that spot.</p></div>
+      <div class="precision-view">
+        <div id="cells" role="group" aria-label="Choose a numbered region"></div>
+        <div id="pinpoint" hidden><svg aria-hidden="true"><use href="#cur"/></svg></div>
+      </div>
+      <div class="grid-controls">
+        <p role="status" id="grid-words">“Show grid”</p>
+        <button class="pill light" id="grid-back" disabled>Back</button>
+        <button class="pill" id="grid-reset">Start over</button>
+      </div>
+    </section>
+
     <section id="models" class="sect">
       <div class="head"><h2>Bring the model<br>you already have</h2><p>Tandem runs the official Claude Code or Codex program you’ve signed in to, so it never sees your login. Subscriptions start on their quickest model, and you can switch at any time.</p></div>
       <ul class="cells">
@@ -123,11 +247,11 @@
     </section>
 
     <section id="how" class="sect">
-      <div class="head"><h2>It reads the screen<br>instead of photographing it</h2><p>macOS already knows every button and field in the app in front. Tandem reads that list directly, watches a live feed for changes, and sends a picture only when the list isn’t enough.</p></div>
+      <div class="head"><h2>How Tandem<br>reads your screen</h2><p>Tandem reads the controls that apps expose to macOS. It watches for changes locally and can send pictures when the model needs visual context. You can switch pictures off in Settings.</p></div>
       <div class="read">
         <div class="card calc-card">
-          <div class="calc" aria-hidden="true"><output>84</output><div id="keys"></div></div>
-          <p class="cap"><b>What you see</b>Point at a key to find its line.</p>
+          <div class="calc" role="group" aria-label="Example Calculator controls"><output>84</output><div id="keys"></div></div>
+          <p class="cap"><b>What you see</b>Hover, tap or focus a key to find its line.</p>
         </div>
         <div class="card map-card">
           <pre id="map" aria-label="Example of the list a model receives for Calculator"></pre>
@@ -142,37 +266,24 @@
     </section>
 
     <section id="live" class="sect">
-      <div class="head"><h2>It sees things move</h2><p>In games, video and drawing apps there are no buttons to read. There the model gets a short run of frames every turn, so it can tell what just happened and where things are heading.</p></div>
+      <div class="head"><h2>It sees things move</h2><p>For games, videos and drawing apps, Tandem can send a short sequence of frames to a vision model. The sequence gives the model context about what just moved.</p></div>
       <div class="three top">
-        <div><h3>Drawings hold on</h3><p>A circle or name badge stays with a moving face, a game piece or a scrolling page, not with a spot on the glass.</p></div>
-        <div><h3>It waits for the moment</h3><p>“Tell me when the export finishes.” It watches the window in front and speaks up when it happens.</p></div>
+        <div><h3>Drawings hold on</h3><p>A circle or name badge can follow a moving face, a game piece or a control on a scrolling page.</p></div>
+        <div><h3>It waits for the moment</h3><p>Say “Watch for text Export complete.” Tandem checks the front app for up to ten minutes without calling a model.</p></div>
         <div><h3>It plays fair</h3><p>In rock paper scissors the app makes the pick at random, before the model sees your hand. The model can’t change it.</p></div>
       </div>
     </section>
 
-    <section class="sect times" aria-labelledby="timing">
-      <h2 id="timing">Fast enough to keep up</h2>
-      <dl>
-        <div><dt>Read the whole window</dt><dd>19<small> to </small>77<small> ms</small></dd></div>
-        <div><dt>“save”, with no model</dt><dd>54<small> ms</small></dd></div>
-        <div><dt>“click 7”, with no model</dt><dd>458<small> ms</small></dd></div>
-        <div><dt>“circle the Multiply button”, with a 4B model on Ollama</dt><dd>1.9<small> s</small></dd></div>
-        <div><dt>“where do I turn on dark mode?”, with Claude Haiku</dt><dd>2.0<small> s</small></dd></div>
-        <div><dt>One move in 2048, with Claude Haiku</dt><dd>2.5<small> s</small></dd></div>
-      </dl>
-      <p class="fine">Single runs on an M1 Pro with 16 GB, except 2048, which is the rough average of one game.</p>
-    </section>
-
     <section id="control" class="sect">
-      <div class="head"><h2>You keep the controls</h2><p>The app checks each action against the real button, not the model’s word for it. It goes by button names, so an unlabeled one can slip through. Stay close when it matters.</p></div>
-      <div class="sky ask"><div class="panel open still">
+      <div class="head"><h2>You keep the controls</h2><p>Tandem checks control labels before acting. An unlabeled button can slip through, so stay close when it matters. You can also require approval for every action.</p></div>
+      <div class="sky ask"><span class="example-tag">Interactive simulation</span><div class="panel open still">
         <div class="bar"><svg class="c" aria-hidden="true"><use href="#cur"/></svg><span class="hint">Waiting for you</span><span class="dots" aria-hidden="true">•••</span><span class="round on" aria-hidden="true"><i></i></span></div>
-        <div class="more"><div><p>Click “Delete” in Finder?</p><span class="pill sm">Go ahead</span><span class="pill sm soft">Don’t</span></div></div>
+        <div class="more"><div id="approval-demo"><p role="status">Click “Delete” in Finder?</p><button class="pill sm" id="allow">Go ahead</button><button class="pill sm soft" id="deny">Don’t</button><button class="pill sm" id="reset-review" hidden>Try again</button></div></div>
       </div></div>
       <div class="three">
-        <div><h3>It asks first</h3><p>Before sending, deleting, paying, granting access or running a command in a terminal.</p></div>
+        <div><h3>It asks first</h3><p>Review recognized actions like sending a message, deleting a file or making a payment.</p></div>
         <div><h3>You always win</h3><p>Move the mouse or type and it pauses, then looks again. Press Esc twice to stop it.</p></div>
-        <div><h3>Some things are off limits</h3><p>Password managers and system permission dialogs are never read or touched. Add your own private apps too.</p></div>
+        <div><h3>Some things are off limits</h3><p>Tandem excludes known password managers and permission agents. Add other private apps in Settings.</p></div>
       </div>
     </section>
 
@@ -187,15 +298,16 @@ open dist/Tandem.app</pre><button class="pill light" id="copy">Copy</button></di
         <div><kbd>⌘ D</kbd><p>Talk. Hold it and let go to send, or tap to keep listening</p></div>
         <div><kbd>Esc Esc</kbd><p>Stop what it’s doing</p></div>
       </div>
-      <p class="fine">This is an early version. Claude subscriptions have been through real tasks, ChatGPT only a short one. Rock paper scissors has been played against a moving cartoon, not yet a real hand. Skydive streams video into its own model and reacts faster than Tandem can. Small local models are only good for single steps.</p>
+      <p class="fine">Tandem is an early release. Results depend on your model and the app you’re using. The demos on this page are simulations. <a href="https://github.com/xandertaylorx/tandem#current-limits">Read the current limitations ↗</a></p>
     </section>
   </div>
 </main>
 
 <footer class="wrap">
   <p>Tandem is an independent project inspired by ChatGPT’s Skydive. It isn’t affiliated with OpenAI or Anthropic.</p>
-  <nav aria-label="Project"><a href="https://github.com/xandertaylorx/tandem">GitHub</a><a href="https://github.com/xandertaylorx/tandem/issues">Report a problem</a><a href="https://github.com/xandertaylorx/tandem/blob/main/LICENSE">MIT license</a></nav>
+  <nav aria-label="Project"><a href="https://github.com/xandertaylorx/tandem">GitHub</a><a href="https://github.com/xandertaylorx/tandem/issues">Report a problem</a><a href="https://github.com/xandertaylorx/tandem/blob/main/LICENSE">MIT license</a><a href="media/credits.txt">Photos</a></nav>
 </footer>
 <script src="site.js"></script>
+<script src="demos.js"></script>
 </body>
 </html>
