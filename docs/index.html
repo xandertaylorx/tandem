@@ -66,11 +66,13 @@
 
 <main id="main">
   <section class="hero wrap">
-    <h1>A second cursor for your Mac</h1>
-    <p>Speak or type and watch Tandem click, write and draw across your apps.<br> Free and open source. Bring your own model.</p>
-    <div class="cta">
-      <a class="pill big" href="#install">Install Tandem <svg class="ico"><use href="#download"/></svg></a>
-      <a class="pill light big" href="https://github.com/xandertaylorx/tandem">View on GitHub <svg class="ico"><use href="#external"/></svg></a>
+    <h1>A second cursor<br>for your Mac</h1>
+    <div class="lede">
+      <p>Speak or type and watch Tandem click, write and draw across your apps. Free and open source. Bring your own model.</p>
+      <div class="cta">
+        <a class="pill big" href="#install">Install Tandem <svg class="ico"><use href="#download"/></svg></a>
+        <a class="pill light big" href="https://github.com/xandertaylorx/tandem">View on GitHub <svg class="ico"><use href="#external"/></svg></a>
+      </div>
     </div>
   </section>
 
@@ -81,7 +83,12 @@
       <button role="tab" id="t-notes" aria-controls="scene" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#mic"/></svg>Edit by voice</button>
       <button role="tab" id="t-mail" aria-controls="scene" aria-selected="false" tabindex="-1"><svg class="ico"><use href="#mail"/></svg>Reply in Mail</button>
     </div>
-    <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-slides" aria-describedby="desc" tabindex="0">
+    <div class="demo-pace">
+      <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0M12 5v2M5 10l1.7 1M19 10l-1.7 1M12 15l3-6"/><circle cx="12" cy="16" r="1.5"/></svg>
+      <p id="pace">We’ve slowed these demos so you can follow each step. Tandem can work faster on your Mac.</p>
+      <a href="#performance">See timings <span aria-hidden="true">↓</span></a>
+    </div>
+    <div class="scene sky" id="scene" role="tabpanel" aria-labelledby="t-slides" aria-describedby="desc pace" tabindex="0">
       <div class="menu-strip" aria-hidden="true">
         <b id="app-name">Keynote</b> <span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
         <svg class="ico"><use href="#wifi"/></svg><svg class="ico"><use href="#search"/></svg><span>Thu 9:41 AM</span>
