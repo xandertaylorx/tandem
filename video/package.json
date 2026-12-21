@@ -1,0 +1,3 @@
+{"name":"tandem-video","version":"1.0.0","private":true,"type":"module",
+"scripts":{"fonts":"mkdir -p public/fonts && cp /System/Library/Fonts/NewYork.ttf public/fonts/","audio":"node scripts/audio.mjs","studio":"remotion studio src/index.ts --gl=angle","render":"npm run fonts && npm run audio && remotion render src/index.ts Tandem out/tandem.mp4 --crf=18 --gl=angle"},
+"dependencies":{"@remotion/cli":"4.0.536","@remotion/google-fonts":"4.0.536","react":"19.2.0","react-dom":"19.2.0","remotion":"4.0.536"}}

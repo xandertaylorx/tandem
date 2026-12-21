@@ -101,3 +101,4 @@ footer{position:relative;display:flex;justify-content:space-between;gap:24px 60p
 }
 @media(max-width:390px){.pill.big{padding-inline:11px}.pill.big svg{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before{animation:none!important;transition:none!important}}
+.film{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:20px;background:var(--stone)}

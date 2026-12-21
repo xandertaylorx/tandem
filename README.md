@@ -8,6 +8,8 @@ It is an independent, open-source take on the idea behind ChatGPT's Skydive. It 
 
 Read the [Skydive feature comparison and implementation notes](SKYDIVE.md) for sources, architectural differences and current limits.
 
+[![Watch the 51 second film: Tandem, a second cursor for your Mac](docs/media/tandem-film.jpg)](https://tandem.crooli.com/#film)
+
 ![A small diagram card drawn by Tandem beside some notes, with a close button](docs/drawing.jpg)
 
 ## Use the model you have
