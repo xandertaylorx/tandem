@@ -165,16 +165,15 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         show()
     }
 
-    /// Hold the right ⌘ on its own in any app to talk. This works while Tandem is busy too, when its panel has given
+    /// Hold the talk key on its own in any app to talk. This works while Tandem is busy too, when its panel has given
     /// the keyboard back. Pressing any other key means it was an ordinary shortcut.
-    private var rightCommand: Task<Void, Never>?
+    private var talkHold: Task<Void, Never>?
     private var talkingAnywhere = false
     private func talkAnywhere(_ e: NSEvent) {
-        let held = e.type == .flagsChanged && e.keyCode == 54 && e.modifierFlags.contains(.command)
-            && e.modifierFlags.isDisjoint(with: [.shift, .option, .control])
+        let held = e.type == .flagsChanged && settings.talkKey.pressed(code: e.keyCode, flags: CGEventFlags(rawValue: UInt64(e.modifierFlags.rawValue)))
         if held {
-            rightCommand?.cancel()
-            rightCommand = Task {
+            talkHold?.cancel()
+            talkHold = Task {
                 try? await Task.sleep(for: .milliseconds(160))
                 guard !Task.isCancelled, !voice.listening else { return }
                 talkingAnywhere = true
@@ -189,7 +188,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
                 await voice.start(pushToTalk: true)
             }
         } else if e.type != .keyUp {
-            rightCommand?.cancel()
+            talkHold?.cancel()
             guard talkingAnywhere else { return }
             talkingAnywhere = false
             if e.type == .keyDown { voice.stop() } else { voice.release() }
@@ -425,7 +424,7 @@ struct PanelView: View {
             // While it works, only what you might need in a hurry.
             if !agent.running { more }
             Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                .buttonStyle(RoundButton(solid: voice.listening, bare: true)).help("Talk (⌘D here, or hold right ⌘ in any app)")
+                .buttonStyle(RoundButton(solid: voice.listening, bare: true)).help("Talk (⌘D here, or hold \(settings.talkKey.title.prefix(1).lowercased() + settings.talkKey.title.dropFirst()) in any app)")
                 .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             if agent.running {
                 if agent.canPause || agent.phase == .suspended {

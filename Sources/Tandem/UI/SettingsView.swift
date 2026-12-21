@@ -132,6 +132,7 @@ struct BehaviorSettings: View {
         Form {
             Section {
                 Picker("Open with", selection: $settings.shortcut) { ForEach(Shortcut.all) { Text($0.id).tag($0.id) } }
+                Picker("Hold to talk", selection: $settings.talkKey) { ForEach(TalkKey.allCases) { Text($0.title).tag($0) } }
                 Picker("Action speed", selection: $settings.speed) {
                     Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
                 }
