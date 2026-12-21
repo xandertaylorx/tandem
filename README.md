@@ -1,6 +1,6 @@
 # Tandem
 
-**[See it in action](https://xandertaylorx.github.io/tandem/)**
+**[See it in action](https://tandem.crooli.com/)**
 
 Ask your Mac to do something, by typing or talking, and watch it happen. Tandem reads the screen live, clicks and types for you, and draws on the screen to show you how. It is a native macOS app, works with the model you already have, and is free under the MIT license.
 
