@@ -2,8 +2,8 @@ import AVFoundation
 import CoreAudio
 
 /// Captures the default microphone as one clean 16 kHz channel, whatever the hardware offers.
-/// Apple's echo-cancelling mode is avoided on purpose: on Macs it hands back up to nine raw
-/// channels, which speech recognition accepts and then silently ignores.
+/// Apple's echo-cancelling mode hands back up to nine channels on Macs, and speech recognition accepts them all and
+/// then silently ignores them. Only the first, which is the cleaned one, is ever passed on.
 final class Microphone: @unchecked Sendable {
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
 
@@ -19,10 +19,17 @@ final class Microphone: @unchecked Sendable {
         self.onChange = onChange
     }
 
-    func start() throws {
+    /// `cancelling` takes what the Mac itself is playing out of what the microphone hears.
+    func start(cancelling: Bool = false) throws {
         stop()
         // A new engine each time: an old one stays tied to a microphone that may have been unplugged.
-        let e = AVAudioEngine(), node = e.inputNode, source = node.outputFormat(forBus: 0)
+        let e = AVAudioEngine(), node = e.inputNode
+        if cancelling {
+            try node.setVoiceProcessingEnabled(true)
+            node.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            node.isVoiceProcessingAGCEnabled = false
+        }
+        let source = node.outputFormat(forBus: 0)
         guard source.sampleRate > 0, source.channelCount > 0 else { throw CaptureError.noMicrophone }
         // Only the first channel: mixing channels can cancel a voice out.
         let one = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: source.sampleRate, channels: 1, interleaved: false)!

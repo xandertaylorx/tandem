@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings.introduced = true
             showSettings(tab: "permissions")
         }
+        Speakers.recover()
         panel.show()
     }
 

@@ -100,7 +100,7 @@ public enum Instant {
             var rest = String(t.dropFirst(p.count))
             for lead in ["the ", "my "] where rest.hasPrefix(lead) { rest.removeFirst(lead.count) }
             if rest.hasSuffix(" app") { rest.removeLast(4) }
-            return rest.isEmpty || chained(rest) ? nil : .quitApp(rest)
+            return rest.isEmpty || chained(rest) || loose.contains(rest) ? nil : .quitApp(rest)
         }
         for p in ["go to ", "open ", "visit "] where t.hasPrefix(p) {
             let rest = String(t.dropFirst(p.count))
@@ -113,10 +113,13 @@ public enum Instant {
             var rest = String(t.dropFirst(p.count))
             for lead in ["the ", "my "] where rest.hasPrefix(lead) { rest.removeFirst(lead.count) }
             if rest.hasSuffix(" app") { rest.removeLast(4) }
-            return rest.isEmpty || chained(rest) ? nil : .openApp(rest)
+            return rest.isEmpty || chained(rest) || loose.contains(rest) ? nil : .openApp(rest)
         }
         return nil
     }
+
+    /// Not the name of anything: the rest of the sentence is still to come, or was not heard.
+    private static let loose: Set<String> = ["the", "a", "an", "my", "this", "that", "it", "your", "last", "other", "and", "to", "up"]
 
     /// The sentence stops where nobody would stop, so more is coming.
     public static func unfinished(_ text: String) -> Bool {
@@ -210,7 +213,10 @@ public enum Instant {
     ]
 
     private static let media: [String: MediaKey] = [
-        "play": .play, "pause the music": .play, "play music": .play, "play the music": .play, "pause music": .play, "stop the music": .play,
+        "play": .play, "pause": .play, "unpause": .play, "resume": .play, "pause it": .play, "play it": .play,
+        "pause the video": .play, "pause video": .play, "pause this video": .play, "stop the video": .play, "play the video": .play,
+        "play video": .play, "play this video": .play, "resume the video": .play, "unpause the video": .play, "pause the song": .play,
+        "pause this": .play, "pause the music": .play, "play music": .play, "play the music": .play, "pause music": .play, "stop the music": .play,
         "next song": .next, "next track": .next, "skip song": .next, "skip this song": .next, "previous song": .previous, "previous track": .previous,
         "volume up": .louder, "turn it up": .louder, "louder": .louder, "turn up the volume": .louder, "turn the volume up": .louder,
         "volume down": .quieter, "turn it down": .quieter, "quieter": .quieter, "turn down the volume": .quieter, "turn the volume down": .quieter,

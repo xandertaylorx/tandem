@@ -40,6 +40,8 @@ final class Settings: ObservableObject {
     @Published var corner: String { didSet { store.set(corner, forKey: "corner") } }
     /// Writes conversations down so they can be looked back on. On unless switched off.
     @Published var journal: Bool { didSet { store.set(journal, forKey: "journal") } }
+    /// The panel shrinks to a small handle when it is not being used.
+    @Published var tucks: Bool { didSet { store.set(tucks, forKey: "tucks") } }
     @Published var introduced: Bool { didSet { store.set(introduced, forKey: "introduced") } }
 
     init() {
@@ -59,6 +61,7 @@ final class Settings: ObservableObject {
         shortcut = s.string(forKey: "shortcut") ?? "⌃Space"
         corner = s.string(forKey: "corner") ?? "center"
         journal = s.object(forKey: "journal") as? Bool ?? true
+        tucks = s.object(forKey: "tucks") as? Bool ?? true
         introduced = s.bool(forKey: "introduced")
     }
 

@@ -15,6 +15,10 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     @Published var focusRequest = 0
     /// While talking, the panel is only a small bubble.
     @Published private(set) var compact = false
+    /// Out of the way: only a small handle at the top of the screen, until the pointer reaches it.
+    @Published private(set) var tucked = false
+    private var resting: Task<Void, Never>?
+    private var hovering = false
     /// Brought up by the talk key, so it leaves again afterwards.
     private var summoned = false
     private var spoke = false
@@ -54,7 +58,11 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
             guard let self, self.panel.isVisible else { return nil }
             // Without the margin left for its shadow.
             var f = self.panel.frame.insetBy(dx: 20, dy: 20)
-            if self.compact {
+            if self.tucked {
+                let all = self.panel.frame, w = PanelView.handleWidth
+                f = CGRect(x: self.settings.corner == "left" ? all.minX : self.settings.corner == "right" ? all.maxX - w : all.midX - w / 2,
+                           y: all.minY, width: w, height: all.height)
+            } else if self.compact {
                 let w = PanelView.bubbleWidth
                 f.origin.x = self.settings.corner == "left" ? f.minX : self.settings.corner == "right" ? f.maxX - w : f.midX - w / 2
                 f.size.width = w
@@ -63,12 +71,17 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         }
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
+        agent.onHide = { [weak self] in self?.hide() }
         agent.onStop = { [weak voice] in voice?.stop(); voice?.hush() }
         voice.onUtterance = { [weak self] heard in self?.spoke = true; self?.agent.submit(heard) }
         voice.names = { [weak agent] in await agent?.names() ?? [] }
         // Published values change just after these run.
         voice.$listening.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
         agent.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
+        // Clicking into another app means the panel is done with.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rest(after: 0.6) }
+        }
         voice.onCorrection = { [weak self] in
             guard let self, self.agent.approval == nil else { return }
             self.agent.pause()
@@ -91,7 +104,9 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         settling?.cancel()
         // The panel stays as it is under an open menu.
         guard !menuOpen else { return }
+        rest(after: 5)
         if voice.listening || (agent.running && spoke) {
+            tucked = false
             if draft.isEmpty {
                 if !compact { agent.dismiss() }
                 compact = true
@@ -109,6 +124,37 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
                 if agent.overlay.model.marks.isEmpty { agent.observer.resetFeed() }
             }
             compact = false
+            rest(after: 1)
+        }
+    }
+
+    private var idle: Bool {
+        settings.tucks && panel.isVisible && !compact && !menuOpen && !hovering && draft.isEmpty && !agent.running
+            && !voice.listening && agent.approval == nil && !agent.inPanel && voice.problem == nil
+    }
+
+    /// Tucks the panel away after a while, if nothing is happening in it by then.
+    private func rest(after seconds: Double) {
+        resting?.cancel()
+        guard settings.tucks, !tucked else { return }
+        resting = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, idle else { return }
+            _ = releaseKeyboard()
+            tucked = true
+        }
+    }
+
+    /// Reaching for the handle brings the panel back; leaving it again puts it away.
+    func hover(_ inside: Bool) {
+        hovering = inside
+        resting?.cancel()
+        guard inside else { rest(after: panel.isKeyWindow ? 6 : 1.2); return }
+        guard tucked else { return }
+        // Only a pointer that stays, not one on its way to a tab or the menu bar.
+        resting = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled, hovering { tucked = false }
         }
     }
 
@@ -134,6 +180,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
                 talkingAnywhere = true
                 if !panel.isVisible {
                     summoned = true
+                    tucked = false
                     compact = true
                     place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
                     panel.orderFrontRegardless()
@@ -188,14 +235,15 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         OptionsMenu.build(controller: self, showsActivity: showsActivity).popUp(positioning: nil, at: at, in: nil)
         menuOpen = false
         settle()
+        rest(after: 5)
     }
 
     var visible: Bool { panel.isVisible }
     /// Development only, for pictures.
-    func preview(compact on: Bool) { watching = []; settling?.cancel(); compact = on }
+    func preview(compact on: Bool, tucked away: Bool = false) { watching = []; settling?.cancel(); resting?.cancel(); compact = on; tucked = away }
     var view: NSView? { panel.contentView }
 
-    func toggle() { if panel.isVisible, panel.isKeyWindow || !agent.running { hide() } else { show() } }
+    func toggle() { if panel.isVisible, !tucked, panel.isKeyWindow || !agent.running { hide() } else { show() } }
 
     func show() {
         if !panel.isVisible { place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main) }
@@ -203,6 +251,8 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         summoned = false
         settling?.cancel()
         compact = false
+        tucked = false
+        rest(after: 10)
         focusRequest += 1
         agent.warm()
         Task { await voice.warm() }
@@ -297,21 +347,26 @@ struct PanelView: View {
     @State private var menuAnchor = ScreenAnchor.Holder()
 
     static let bubbleWidth: CGFloat = 76
+    static let handleWidth: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var still
 
     /// Anything to read or decide needs the full panel.
+    private var away: Bool { controller.tucked && voice.problem == nil && agent.approval == nil && !agent.inPanel }
     private var small: Bool { controller.compact && voice.problem == nil && agent.approval == nil && !agent.inPanel }
     private var side: Alignment { settings.corner == "left" ? .topLeading : settings.corner == "right" ? .topTrailing : .top }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if small { bubble } else { full.frame(width: 380).transition(.opacity) }
+            if away { handle } else if small { bubble } else { full.frame(width: 380).transition(.opacity) }
         }
-        .background(shape.fill(Look.surface).shadow(color: .black.opacity(small ? 0.2 : 0.14), radius: small ? 9 : 14, y: small ? 3 : 5))
+        .background(shape.fill(Look.surface).shadow(color: .black.opacity(small || away ? 0.2 : 0.14), radius: away ? 2 : small ? 9 : 14, y: away ? 1 : small ? 3 : 5))
         .overlay(shape.strokeBorder(Look.line))
         .clipShape(shape.inset(by: -20))
         .animation(still ? nil : .spring(duration: 0.32, bounce: 0.15), value: small)
-        .padding(20)
+        .animation(still ? nil : .spring(duration: 0.3, bounce: 0.1), value: away)
+        .padding(.horizontal, away ? 3 : 20).padding(.bottom, away ? 6 : 20).padding(.top, away ? 2 : 20)
+        // The margin counts too, or the panel would open out from under the pointer and close again.
+        .contentShape(Rectangle()).onHover(perform: controller.hover)
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { g in
             Color.clear.onAppear { controller.resize(g.size.height) }.onChange(of: g.size.height) { _, h in controller.resize(h) }
@@ -319,6 +374,14 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side)
         .onChange(of: controller.focusRequest) { focused = true }
         .task(id: settings.provider) { try? await settings.loadCatalog() }
+    }
+
+    /// All that is left while Tandem is not being used.
+    private var handle: some View {
+        Button(action: controller.show) {
+            Capsule().fill(Look.cursor).frame(width: 26, height: 3).frame(width: Self.handleWidth, height: 9).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).transition(.opacity).help("Tandem").accessibilityLabel("Open Tandem")
     }
 
     /// Only shows that it is listening, or working. Click it for the full panel.

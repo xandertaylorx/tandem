@@ -77,6 +77,8 @@ public enum Command: Equatable, Sendable {
     case pause(Double)
     case clear
     case say(String)
+    /// A line that is no command: the model thinking aloud, or answering without “done”.
+    case prose(String)
     case ask(String)
     case confirm(String)
     case remember(String)
@@ -161,14 +163,14 @@ public enum Command: Equatable, Sendable {
         case .timer(let s, let t): return "Start a \(Int(s)) second timer" + (t.isEmpty ? "" : " for \(t)")
         case .pen: return "Change the pen"
         case .pause: return "Pause"
-        case .say(let s), .ask(let s), .confirm(let s), .done(let s): return s
+        case .say(let s), .prose(let s), .ask(let s), .confirm(let s), .done(let s): return s
         case .remember(let s): return "Remember: \(s)"
         }
     }
 }
 
 public enum CommandParser {
-    /// Parses one line. Lines that are not commands come back as `.say`, so prose from a
+    /// Parses one line. Lines that are not commands come back as `.prose`, so prose from a
     /// model that ignores the format is shown to the user and never executed.
     public static func parse(_ raw: String) -> Command? {
         var line = raw.trimmingCharacters(in: .whitespaces)
@@ -198,7 +200,7 @@ public enum CommandParser {
             let typed = raw[at.upperBound...].dropFirst().trimmingCharacters(in: .newlines)
             return .type(unescape(typed))
         }
-        return command(verb, rest) ?? .say(line)
+        return command(verb, rest) ?? .prose(line)
     }
 
     private static func command(_ verb: String, _ rest: String) -> Command? {

@@ -52,6 +52,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var starting = false
     private var session = 0
     private var held = false
+    private var opened = Date.distantPast
     private var heldWords = ""
     private var releasePending = false
     private var releaseTask: Task<Void, Never>?
@@ -85,11 +86,19 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 return
             }
         }
-        do { try microphone.start() } catch { problem = error.localizedDescription; return }
+        do { try open() } catch { problem = error.localizedDescription; return }
         listening = true
         listen()
         listenForSilence()
         if releasePending { release() }
+    }
+
+    /// Holding the key silences the Mac for a moment. Listening all the time leaves the sound on and cancels it out instead.
+    private func open() throws {
+        if held { Speakers.silence() }
+        guard !held, Speakers.audible else { try microphone.start(); return }
+        do { try microphone.start(cancelling: true) } catch { try microphone.start() }
+        opened = Date()
     }
 
     private func deny(_ what: String, _ pane: String) {
@@ -120,8 +129,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func deviceChanged() {
-        guard listening else { return }
-        do { try microphone.start(); listen(); listenForSilence() } catch { stop(); problem = error.localizedDescription }
+        // Switching echo cancelling on reports itself as a change of device.
+        guard listening, Date().timeIntervalSince(opened) > 1.5 else { return }
+        do { try open(); listen(); listenForSilence() } catch { stop(); problem = error.localizedDescription }
     }
 
     /// Finds the better recognizer before it is needed.
@@ -216,6 +226,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func keepListening() {
         held = false
+        Speakers.restore()
+        if listening { try? open() }
         if !partial.isEmpty { heard(partial) }
     }
 
@@ -256,6 +268,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        Speakers.restore()
         session &+= 1
         starting = false
         releaseTask?.cancel()

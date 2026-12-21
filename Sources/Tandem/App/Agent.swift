@@ -67,6 +67,11 @@ final class Agent: ObservableObject {
     /// A link was opened and its page may still be loading. Waited for only when something needs it.
     private var pageLoading = false
     private var decision: CheckedContinuation<Bool, Never>?
+    private var mildDecision = false
+    /// The app the user has said Tandem may draw in, for the rest of this request.
+    private var drawingIn: String?
+    private var askedModel = false
+    var onHide: () -> Void = {}
     private var started = CFAbsoluteTimeGetCurrent()
 
     init(settings: Settings) {
@@ -210,12 +215,25 @@ final class Agent: ObservableObject {
             if !running { message = settings.guide ? "Teaching mode is on." : "Teaching mode is off." }
             return
         }
+        let which = askedModel
+        askedModel = false
+        switch Aside.parse(text, asked: which) {
+        case .hide: onHide(); return
+        case .model(let name): chooseModel(name); return
+        case nil: break
+        }
+        // Nothing can be done with “close the”, and the rest usually follows as its own request.
+        if !spoken.isEmpty, !running, ["the", "my", "a", "to"].contains(t.split(separator: " ").last ?? ""), t.split(separator: " ").count <= 2 {
+            note("Didn’t catch the end of that")
+            return
+        }
         if running, ["pause", "hold on", "wait", "pause task"].contains(t) { pause(); return }
         if phase == .suspended, ["continue", "resume", "resume task"].contains(t) { resume(); return }
         if decision != nil {
-            if ["yes", "yeah", "yep", "ok", "okay", "approve", "go ahead", "do it", "confirm"].contains(t) { decide(true); return }
-            decide(false)
-            if ["no", "nope", "don't", "deny"].contains(t) { return }
+            // Drawing can be undone, so “oh my, yeah, go ahead” is a yes there. Anything else needs a plain one.
+            let answer = Aside.consent(text, lenient: mildDecision)
+            decide(answer == true)
+            if answer != nil { return }
         }
         self.spoken = spoken
         let plan = Instant.plan(text) { Apps.find($0) != nil }
@@ -237,6 +255,7 @@ final class Agent: ObservableObject {
         } else {
             if running { interrupt() }
             goal = text
+            drawingIn = nil
             started = CFAbsoluteTimeGetCurrent()
             log = []
             timing = Timing()
@@ -246,6 +265,32 @@ final class Agent: ObservableObject {
             additions = []
             launch(continuing: false, plan: plan)
         }
+    }
+
+    private func chooseModel(_ name: String?) {
+        if settings.catalog[settings.provider.rawValue] == nil { Task { try? await settings.loadCatalog() } }
+        let offered = settings.modelChoices.filter { !$0.id.isEmpty }
+        guard let name else {
+            askedModel = true
+            let few = offered.prefix(4).map { $0.title.components(separatedBy: " (")[0] }
+            answer(few.isEmpty ? "Which model?" : "Which one: \(few.joined(separator: ", "))?")
+            return
+        }
+        guard let found = offered.first(where: { $0.id.lowercased() == name }) ?? offered.first(where: { $0.id.lowercased().contains(name) || $0.title.lowercased().contains(name) }) else {
+            answer("I can’t find a model called \(name) in \(settings.provider.title).")
+            return
+        }
+        settings.model = found.id
+        answer("Now using \(found.title.components(separatedBy: " (")[0]).")
+    }
+
+    /// Something Tandem says by itself, without a model.
+    private func answer(_ text: String) {
+        if running { note(text); return }
+        message = ""
+        isError = false
+        message = text
+        speak(text)
     }
 
     private func launch(continuing: Bool, plan: [Instant.Action]? = nil) {
@@ -466,16 +511,18 @@ final class Agent: ObservableObject {
             let stream = try await provider.stream(Turn(text: preamble + map, images: images,
                                                         fullText: map == fullMap ? nil : preamble + fullMap))
 
-            // Small models like to announce what they made of a misheard request. An opening remark waits for the
-            // next line, and is dropped when that is an action. Before anything else it may be the answer.
-            var remark: Command?
+            // Models like to announce what they made of a request, or to work things out on the page. Loose lines
+            // are only worth showing when they turn out to be the whole answer.
+            var remarks: [String] = [], busy = false
             func take(_ commands: [Command]) async throws {
                 for c in commands where next == .proceed {
-                    if !spoken.isEmpty, acted == 0, case .say = c { remark = c; acted += 1; continue }
-                    if let held = remark {
-                        remark = nil
-                        if !c.controlsMac { next = await execute(held, now, &notes) }
+                    if case .prose(let s) = c { remarks.append(s); acted += 1; continue }
+                    // An answer followed by a shorter summary of itself: the answer is what was asked for.
+                    if case .done(let s) = c, !busy, !remarks.isEmpty, remarks.joined().count > s.count {
+                        next = await execute(.done(remarks.joined(separator: " ")), now, &notes)
+                        continue
                     }
+                    busy = true
                     try Task.checkCancellation()
                     if timing?.firstAction == 0 { timing?.firstAction = elapsed() }
                     switch c {
@@ -509,7 +556,7 @@ final class Agent: ObservableObject {
             }
             let answered = CFAbsoluteTimeGetCurrent()
             if next == .proceed { try await take(parser.finish()) } else { await provider.cancel() }
-            if next == .proceed, let held = remark { next = await execute(held, now, &notes) }
+            if next == .proceed, !busy, !remarks.isEmpty { next = await execute(.say(remarks.joined(separator: " ")), now, &notes) }
             if !overlay.endSketch(), !Task.isCancelled, blanks < 2 {
                 // Small models sometimes stop after naming the picture.
                 blanks += 1
@@ -696,7 +743,7 @@ final class Agent: ObservableObject {
     private func execute(_ c: Command, _ now: Observation, _ notes: inout [String]) async -> Next {
         guard !Task.isCancelled else { return .finished }
         switch c {
-        case .say(let s): message = s; speak(s); return .proceed
+        case .say(let s), .prose(let s): message = s; speak(s); return .proceed
         case .done(let s):
             // The picture speaks for itself. “Here’s a cat” beside a cat is clutter.
             let opening = s.lowercased().replacingOccurrences(of: "’", with: "'")
@@ -842,7 +889,11 @@ final class Agent: ObservableObject {
         let context = Safety.Context(bundleID: front?.bundleIdentifier ?? "", window: now.map.window,
                                      targetLabel: await label(of: c, now.map), focusedLabel: focus.label)
         guard !Task.isCancelled, free || (input.revision == observedRevision && observer.target?.processIdentifier == pid) else { return .look }
-        if let reason = Safety.reason(for: c, in: context) ?? (settings.confirmAll ? "continue" : nil) {
+        var draws = false
+        if case .stroke = c { draws = true }
+        let mayDraw = draws && !settings.confirmAll && drawingIn == context.bundleID + context.window
+        if !mayDraw, let reason = Safety.reason(for: c, in: context) ?? (settings.confirmAll ? "continue" : nil) {
+            mildDecision = draws
             let interaction = input.interaction
             guard await approve(c, reason, context) else {
                 if Task.isCancelled { return .finished }
@@ -858,6 +909,7 @@ final class Agent: ObservableObject {
                 notes.append("The target changed during review. Check it again and request fresh approval.")
                 return .look
             }
+            if draws { drawingIn = context.bundleID + context.window }
             observedRevision = input.revision
             input.acceptPointerMovement()
         }

@@ -139,6 +139,7 @@ struct BehaviorSettings: View {
                     Text("When needed").tag(PictureMode.automatic); Text("Every step").tag(PictureMode.always); Text("Never").tag(PictureMode.never)
                 }
                 Toggle("Read replies aloud", isOn: $settings.speak)
+                Toggle("Tuck the panel away when it is not being used", isOn: $settings.tucks)
             }
             Section {
                 Toggle("Ask before every action", isOn: $settings.confirmAll)

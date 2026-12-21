@@ -40,9 +40,9 @@ final class LiveViewTests: XCTestCase {
         XCTAssertEqual(CommandParser.parse("tag 10,20,30,40 Sam"), .mark(.tag, .rect(CGRect(x: 10, y: 20, width: 30, height: 40)), "Sam"))
         XCTAssertEqual(CommandParser.parse("look"), .look(0))
         XCTAssertEqual(CommandParser.parse("look 1.5"), .look(1.5))
-        XCTAssertEqual(CommandParser.parse("look at this"), .say("look at this"))
+        XCTAssertEqual(CommandParser.parse("look at this"), .prose("look at this"))
         XCTAssertEqual(CommandParser.parse("watch 600 10"), .watch(600, every: 10))
-        XCTAssertEqual(CommandParser.parse("watch out"), .say("watch out"))
+        XCTAssertEqual(CommandParser.parse("watch out"), .prose("watch out"))
         XCTAssertEqual(CommandParser.parse("hold w 1.5"), .hold("w", 1.5))
         XCTAssertEqual(CommandParser.parse("click 12 shift"), .click(.element(12), .shift))
         XCTAssertEqual(CommandParser.parse("timer 5:00 Tea"), .timer(300, "Tea"))
@@ -50,6 +50,6 @@ final class LiveViewTests: XCTestCase {
         XCTAssertEqual(CommandParser.parse("type \"quoted\""), .type("quoted"))
         XCTAssertNil(CommandParser.parse("<invoke name=\"bash\">"))
         XCTAssertNil(CommandParser.parse("</invoke>"))
-        XCTAssertEqual(CommandParser.parse("timer soon"), .say("timer soon"))
+        XCTAssertEqual(CommandParser.parse("timer soon"), .prose("timer soon"))
     }
 }

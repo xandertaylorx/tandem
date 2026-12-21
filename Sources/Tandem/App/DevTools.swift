@@ -10,6 +10,7 @@ import TandemCore
 ///                        or --panel to show the window. Approvals are always declined.
 ///                        --journal <folder> writes the conversation down there
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
+///   --echo <file>       play a file with echo cancelling off, then on, and print only how loud the microphone was
 ///   --menu              print the options menu and check that choosing from it works
 ///   --rehearse <wav>...  play 16 kHz mono recordings through the voice code and print what would be sent
 ///   --draw-demo [secs]   draw one of everything
@@ -202,6 +203,33 @@ enum DevTools {
                 v.stop()
                 exit(0)
             }
+        case "--echo":
+            Task {
+                final class Meter: @unchecked Sendable { var sum: Float = 0, n = 0, changes = 0 }
+                for cancelling in [false, true] {
+                    let m = Meter()
+                    let mic = Microphone(onAudio: { _, loud in m.sum += loud * loud; m.n += 1 }, onChange: { m.changes += 1 })
+                    do { try mic.start(cancelling: cancelling) } catch { print("failed:", error); continue }
+                    func measure(_ s: Double) async -> Float {
+                        m.sum = 0; m.n = 0
+                        try? await Task.sleep(for: .seconds(s))
+                        return m.n == 0 ? -1 : (m.sum / Float(m.n)).squareRoot()
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                    let quiet = await measure(1)
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+                    p.arguments = [args[1]]
+                    try? p.run()
+                    try? await Task.sleep(for: .seconds(0.8))
+                    let playing = await measure(3)
+                    p.terminate()
+                    mic.stop()
+                    print("cancelling \(cancelling): quiet \(quiet), playing \(playing), device changes \(m.changes)")
+                    try? await Task.sleep(for: .seconds(0.7))
+                }
+                exit(0)
+            }
         case "--menu":
             Task {
                 try? await app.settings.loadCatalog()
@@ -253,6 +281,8 @@ enum DevTools {
                 }
                 for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     NSApp.appearance = NSAppearance(named: appearance)
+                    a.message = ""
+                    a.approval = nil
                     app.panel.preview(compact: true)
                     for (name, on, level) in [("listening", true, Float(0.5)), ("quiet", true, 0), ("working", false, 0)] {
                         a.phase = on ? .idle : .acting
@@ -262,6 +292,10 @@ enum DevTools {
                         if let v = app.panel.view { save(v, "bubble-\(name)-\(look)") }
                     }
                     app.voice.preview(false, 0)
+                    a.phase = .idle
+                    app.panel.preview(compact: false, tucked: true)
+                    try? await Task.sleep(for: .milliseconds(500))
+                    if let v = app.panel.view { save(v, "handle-\(look)") }
                     app.panel.preview(compact: false)
                     for state in ["idle", "working", "answer", "approval", "error", "long"] {
                         a.phase = state == "working" ? .acting : state == "approval" ? .approval : .idle

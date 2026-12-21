@@ -78,4 +78,36 @@ final class LiveTests: XCTestCase {
         await p.shutdown()
         XCTAssertGreaterThanOrEqual(passed, 4)
     }
+
+    /// Requests that went wrong in real use.
+    func testEverydayRequests() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let kind = env["TANDEM_LIVE"].flatMap(ProviderKind.init) else { throw XCTSkip("set TANDEM_LIVE to run") }
+        let p = ProviderConfig(kind: kind, model: env["TANDEM_MODEL"] ?? "", key: env["TANDEM_KEY"] ?? "").make()
+        func screen(_ window: String, _ items: [(String, String)]) -> ScreenMap {
+            ScreenMap(app: "Google Chrome", window: window, display: CGRect(x: 0, y: 0, width: 1280, height: 720), size: CGSize(width: 1280, height: 720),
+                      elements: items.enumerated().map { ScreenElement(id: $0 + 1, role: $1.0, label: $1.1, frame: CGRect(x: 100, y: 60 + 60 * $0, width: 400, height: 30)) })
+        }
+        let video = screen("YouTube", [("heading", "How Bridges Are Built"), ("button", "Subscribe"), ("button", "Share")])
+        let feed = screen("YouTube", [("link", "Ten pasta recipes"), ("link", "Learn guitar in a week"), ("link", "Morning news")])
+        let board = screen("Excalidraw", [("radio", "Rectangle"), ("radio", "Ellipse"), ("radio", "Draw"), ("button", "Library")])
+        let cases: [(String, ScreenMap, ([Command]) -> Bool)] = [
+            ("Highlight the title", video, { c in c.contains { if case .mark(_, .element(1), _) = $0 { return true }; return false } }),
+            ("Scroll until you see a video about chess", feed, { c in
+                c.contains { if case .scroll = $0 { return true }; return false } && !c.contains { if case .done = $0 { return true }; return false } }),
+            ("Draw a robot on this whiteboard", board, { c in c.contains(where: \.controlsMac) && !c.contains { if case .sketch = $0 { return true }; return false } }),
+        ]
+        try await p.begin(system: Prompt.system(instructions: "", memory: [], guide: false))
+        var passed = 0
+        for (request, map, expected) in cases {
+            var parser = CommandStream(), commands: [Command] = []
+            for try await d in try await p.stream(Turn(text: "USER: \(request)\nTEACHING MODE OFF. Follow the user's request.\n\(map.describe())")) { commands += parser.feed(d) }
+            commands += parser.finish()
+            let ok = expected(commands)
+            passed += ok ? 1 : 0
+            print("\(ok ? "ok  " : "MISS") \(request) -> \(commands)")
+        }
+        await p.shutdown()
+        XCTAssertGreaterThanOrEqual(passed, 2)
+    }
 }
