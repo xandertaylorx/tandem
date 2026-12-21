@@ -7,7 +7,8 @@ import TandemCore
 ///   --observe            print the screen map and how long it took to read
 ///   --ask "request"      run one request and print what happened; add --trace to see the model's side
 ///                        --stay <secs> to leave drawings up, --in <app> to bring an app forward first,
-///                        or --panel to show the window. Approvals are always declined
+///                        or --panel to show the window. Approvals are always declined.
+///                        --journal <folder> writes the conversation down there
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
 ///   --draw-demo [secs]   draw one of everything
 ///   --draw-file <commands> <png> [backdrop] [seconds] [dark]  draw commands from a file into a picture, without touching the screen;
@@ -41,6 +42,7 @@ enum DevTools {
             guard let text = value(1) else { return false }
             Task {
                 let a = app.agent
+                if let i = args.firstIndex(of: "--journal"), let path = value(i + 1) { a.journal = Journal(folder: URL(fileURLWithPath: path)) }
                 if args.contains("--trace") { a.trace = { print($0, terminator: ""); fflush(stdout) } }
                 a.warm()
                 try? await Task.sleep(for: .seconds(1.5))
@@ -202,6 +204,13 @@ enum DevTools {
             guard let dir = value(1) else { return false }
             Task {
                 let a = app.agent
+                // Made-up conversations, so nobody's own end up in a picture.
+                let sample = Journal(folder: FileManager.default.temporaryDirectory.appendingPathComponent("tandem-sample-\(UUID().uuidString)"))
+                sample.begin("open Notes and close Safari", about: "In Safari · Claude subscription, haiku · Tandem")
+                sample.add("Did", "Opening Notes"); sample.add("Did", "Closing Safari"); sample.add("Finished", "total 160 ms")
+                sample.begin("where is Export?", about: "In Preview · Claude subscription, haiku · Tandem")
+                sample.add("Model wrote", "circle 14\ndone It’s in the File menu."); sample.add("Tandem said", "It’s in the File menu.")
+                sample.add("⚑ FEEDBACK", "the bubble covered the menu")
                 @MainActor func save(_ view: NSView, _ name: String) {
                     view.layoutSubtreeIfNeeded()
                     guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -221,8 +230,8 @@ enum DevTools {
                         try? await Task.sleep(for: .milliseconds(400))
                         if let v = app.panel.view { save(v, "panel-\(state)-\(look)") }
                     }
-                    for tab in args.contains("--panel-only") ? [] : ["model", "behavior", "memory", "permissions"] {
-                        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: app.settings, tab: tab)))
+                    for tab in args.contains("--panel-only") ? [] : ["model", "behavior", "memory", "permissions", "feedback"] {
+                        let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: app.settings, journal: sample, tab: tab)))
                         w.isReleasedWhenClosed = false
                         w.orderFrontRegardless()
                         try? await Task.sleep(for: .milliseconds(700))
@@ -230,6 +239,8 @@ enum DevTools {
                         w.close()
                     }
                 }
+                sample.clear()
+                try? FileManager.default.removeItem(at: sample.folder)
                 exit(0)
             }
         default: return false

@@ -6,6 +6,7 @@ import TandemCore
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
+    let journal: Journal
     @State var tab = "model"
 
     var body: some View {
@@ -14,6 +15,7 @@ struct SettingsView: View {
             BehaviorSettings(settings: settings).tabItem { Label("Behavior", systemImage: "cursorarrow.motionlines") }.tag("behavior")
             MemorySettings(settings: settings).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
             PermissionSettings(settings: settings).tabItem { Label("Permissions", systemImage: "lock.shield") }.tag("permissions")
+            FeedbackSettings(settings: settings, journal: journal).tabItem { Label("Feedback", systemImage: "text.bubble") }.tag("feedback")
         }
         .frame(width: 500, height: 420)
     }
@@ -240,5 +242,88 @@ struct PermissionSettings: View {
         p.allowedContentTypes = [.application]
         guard p.runModal() == .OK, let url = p.url, let id = Bundle(url: url)?.bundleIdentifier, !settings.blocked.contains(id) else { return }
         settings.blocked.append(id)
+    }
+}
+
+struct FeedbackSettings: View {
+    @ObservedObject var settings: Settings
+    let journal: Journal
+    @State private var files: [String] = []
+    @State private var chosen = Journal.master
+    @State private var text = ""
+    @State private var copied = false
+    @State private var confirming = false
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    private var url: URL { journal.folder.appendingPathComponent(chosen) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Save conversations", isOn: $settings.journal)
+                Text("What you say, what Tandem does and how long it takes, saved on this Mac. To leave a note, say “feedback:” and what went wrong.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if files.isEmpty {
+                Text("Nothing saved yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Picker("Show", selection: $chosen) {
+                    ForEach(files, id: \.self) { Text($0.replacingOccurrences(of: ".md", with: "")).tag($0) }
+                }
+                .fixedSize()
+                LogText(text: text)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+                HStack {
+                    Button(copied ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString((try? String(contentsOf: url, encoding: .utf8)) ?? text, forType: .string)
+                        copied = true
+                    }
+                    Button("Open") { NSWorkspace.shared.open(url) }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    Spacer()
+                    Button("Delete all…", role: .destructive) { confirming = true }
+                }
+            }
+        }
+        .padding(20)
+        .onAppear(perform: load)
+        .onChange(of: chosen) { copied = false; load() }
+        .onReceive(timer) { _ in load() }
+        .confirmationDialog("Delete every saved conversation?", isPresented: $confirming) {
+            Button("Delete all", role: .destructive) { journal.clear(); load() }
+        } message: { Text("This can’t be undone.") }
+    }
+
+    private func load() {
+        files = journal.files()
+        if !files.contains(chosen) { chosen = Journal.master }
+        let now = journal.read(chosen)
+        if now != text { text = now; copied = false }
+    }
+}
+
+/// Selectable text that opens at the newest line and stays quick with a long log.
+private struct LogText: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        if let view = scroll.documentView as? NSTextView {
+            view.isEditable = false
+            view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            view.textColor = .labelColor
+            view.textContainerInset = NSSize(width: 6, height: 8)
+            view.setAccessibilityLabel("Saved conversations")
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
+        let atEnd = view.string.isEmpty || view.visibleRect.maxY >= view.bounds.maxY - 30
+        view.string = text
+        if atEnd { DispatchQueue.main.async { view.scrollToEndOfDocument(nil) } }
     }
 }

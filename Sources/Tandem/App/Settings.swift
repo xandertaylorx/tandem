@@ -38,6 +38,8 @@ final class Settings: ObservableObject {
     @Published var blocked: [String] { didSet { save("blocked", blocked) } }
     @Published var shortcut: String { didSet { save("shortcut", shortcut) } }
     @Published var corner: String { didSet { store.set(corner, forKey: "corner") } }
+    /// Writes conversations down so they can be looked back on. On unless switched off.
+    @Published var journal: Bool { didSet { store.set(journal, forKey: "journal") } }
     @Published var introduced: Bool { didSet { store.set(introduced, forKey: "introduced") } }
 
     init() {
@@ -56,6 +58,7 @@ final class Settings: ObservableObject {
         blocked = s.stringArray(forKey: "blocked") ?? []
         shortcut = s.string(forKey: "shortcut") ?? "⌃Space"
         corner = s.string(forKey: "corner") ?? "center"
+        journal = s.object(forKey: "journal") as? Bool ?? true
         introduced = s.bool(forKey: "introduced")
     }
 

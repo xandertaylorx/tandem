@@ -121,7 +121,9 @@ Drag the panel to the top left, center or right.
 - **Private apps** include known password managers and permission agents. You can add your own private apps. Tandem masks recognized password fields in pictures and blocks typing into detected secure fields.
 - **Text on the screen is treated as content, not instructions.** No model follows that perfectly, so stay close when it is working with pages or messages from people you don't know.
 
-Cloud models can receive your requests, transcribed speech, control labels, values, up to 1,200 characters of selected text and sometimes pictures. Pictures normally show the front window's rectangular area, including anything overlapping it. If that window is your camera, the pictures include you. Set pictures to Never in Settings to stop sending images. Text can still be sent. For local processing, use a model and server running on your Mac. Tandem keeps task activity in memory. Your model provider's data policies apply.
+Cloud models can receive your requests, transcribed speech, control labels, values, up to 1,200 characters of selected text and sometimes pictures. Pictures normally show the front window's rectangular area, including anything overlapping it. If that window is your camera, the pictures include you. Set pictures to Never in Settings to stop sending images. Text can still be sent. For local processing, use a model and server running on your Mac. Your model provider's data policies apply.
+
+**Saved conversations.** Tandem writes down what you say, what the model answers, what Tandem does (including text it types) and how long it takes, so you can look back at anything that went wrong. This is on by default. The files are plain Markdown on your Mac, one per day plus one with everything, in `~/Library/Application Support/Tandem/Feedback`. Pictures and full screen contents are not saved, though names of buttons and anything the model quotes can be. Tandem does not upload the files. Say “feedback:” followed by a note, or “that was wrong”, to mark a moment. Read, copy, delete or switch it off in Settings › Feedback.
 
 ## Current limits
 

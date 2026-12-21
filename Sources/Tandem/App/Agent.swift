@@ -12,6 +12,7 @@ final class Agent: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var message = "" {
         didSet {
+            if !message.isEmpty { record(isError ? "Problem" : "Tandem said", message) }
             if message.isEmpty { overlay.hush() } else if !inPanel { overlay.say(message, stays: asking) }
         }
     }
@@ -41,6 +42,8 @@ final class Agent: ObservableObject {
     var speak: (String) -> Void = { _ in }
     /// Development only: sees everything exchanged with the model.
     var trace: ((String) -> Void)?
+    /// Where conversations are written down, unless that is switched off.
+    var journal: Journal?
 
     private var provider: (any ModelProvider)?
     private var providerConfig: ProviderConfig?
@@ -165,6 +168,17 @@ final class Agent: ObservableObject {
         guard !text.isEmpty else { return }
         let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if Instant.parse(text) == .stop { stop(); return }
+        if let journal, settings.journal, let said = Journal.feedback(in: text) {
+            journal.add("⚑ FEEDBACK", said)
+            // While it works, “that was wrong” is also a correction, so it carries on to the model below.
+            if !running || t.hasPrefix("feedback") { note("Feedback saved"); return }
+        } else if running { record("You said", text) } else {
+            let model = settings.model.isEmpty ? settings.defaultModelName : settings.model
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            if settings.journal {
+                journal?.begin(text, about: "In \(observer.target?.localizedName ?? "no app") · \(settings.provider.title), \(model) · Tandem \(version)")
+            }
+        }
         if ["teach me instead", "show me how instead", "turn on teaching mode", "turn off teaching mode"].contains(t) {
             settings.guide = t != "turn off teaching mode"
             applySettings()
@@ -258,6 +272,7 @@ final class Agent: ObservableObject {
 
     func pause() {
         guard running, phase != .suspended, canPause else { return }
+        record("Paused")
         interrupt()
         phase = .suspended
     }
@@ -274,6 +289,9 @@ final class Agent: ObservableObject {
         watchStatus = ""
         overlay.model.working = nil
         if timing != nil { timing!.total = elapsed() }
+        if let t = timing {
+            record("Finished", "screen \(t.screen) ms, first word \(t.firstWord) ms, first action \(t.firstAction) ms, total \(t.total) ms, \(turns) model turns, \(picturesSent) pictures")
+        }
         task = nil
     }
 
@@ -282,11 +300,16 @@ final class Agent: ObservableObject {
         overlay.model.grid = nil
         overlay.clearNumbers()
         guard running else { return }
+        record("Stopped by you")
         interrupt()
         message = ""
         isError = false
         finish()
         note("Stopped")
+    }
+
+    private func record(_ kind: String, _ text: String = "") {
+        if settings.journal { journal?.add(kind, text) }
     }
 
     private func note(_ text: String) {
@@ -297,6 +320,7 @@ final class Agent: ObservableObject {
 
     func decide(_ yes: Bool) {
         approval = nil
+        if decision != nil { record(yes ? "You approved" : "Not approved") }
         decision?.resume(returning: yes)
         decision = nil
     }
@@ -400,6 +424,9 @@ final class Agent: ObservableObject {
             wantPicture = settings.pictures == .always
             readText = false
 
+            var raw = ""
+            // Runs when the turn ends for any reason, so an interrupted reply is written down too.
+            defer { if !raw.isEmpty { record("Model wrote", raw) } }
             var parser = CommandStream(), notes: [String] = [], next = Next.proceed, acted = 0, moved = false, elsewhere = false
             trace?("\n>>> \(note)\n[\(images.count) pictures, \(images.reduce(0) { $0 + $1.count } / 1024) KB]\n\(map)\n<<< ")
             let asked = CFAbsoluteTimeGetCurrent()
@@ -442,6 +469,7 @@ final class Agent: ObservableObject {
                 if timing?.firstWord == 0 { timing?.firstWord = elapsed() }
                 if heard == 0 { heard = CFAbsoluteTimeGetCurrent() }
                 trace?(delta)
+                raw += delta
                 try await take(parser.feed(delta))
                 if next != .proceed { break }
             }
@@ -476,6 +504,7 @@ final class Agent: ObservableObject {
             }
             // Something that never stops moving would only be seen late.
             if !watched, !burst { await observer.stream.settle(quiet: 0.05, limit: now.needsEyes ? 0.3 : 0.45) }
+            for n in notes where !n.hasPrefix("FAILED") { record("Told the model", n) }
             // Small models lose track of multi-step work without a reminder of what is already done.
             let done = log.filter { !$0.failed }.suffix(12).map(\.text).joined(separator: "; ")
             note = (notes + ["TASK: \(goal)", done.isEmpty ? "" : "ALREADY DONE, do not repeat: \(done)",
@@ -812,9 +841,11 @@ final class Agent: ObservableObject {
         phase = .acting
         let entry = Entry(text: describe(c, context))
         log.append(entry)
+        record("Did", entry.text)
         let outcome = await act(c, now, pid, focus)
         if case .failed(let why) = outcome {
             if let i = log.firstIndex(where: { $0.id == entry.id }) { log[i].failed = true }
+            record("Failed", "\(entry.text): \(why)")
             notes.append("FAILED “\(c.summary)”: \(why)")
             return .look
         }
@@ -969,6 +1000,7 @@ final class Agent: ObservableObject {
         if case .confirm(let s) = c { approval = s }
         else if reason == "continue" { approval = describe(c, context) + "?" }
         else { approval = "\(describe(c, context))? This may \(reason)." }
+        record("Asked", approval!)
         speak(approval!)
         return await withCheckedContinuation { decision = $0 }
     }

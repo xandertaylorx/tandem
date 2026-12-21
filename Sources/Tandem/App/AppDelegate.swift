@@ -6,6 +6,7 @@ import TandemCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = Settings()
     let voice = Voice()
+    let journal = Journal(folder: Journal.standard)
     private(set) lazy var agent = Agent(settings: settings)
     private(set) lazy var panel = PanelController(agent: agent, voice: voice, settings: settings)
     private var item: NSStatusItem?
@@ -16,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         TextReader.warm()
+        agent.journal = journal
         panel.openSettings = { [weak self] in self?.showSettings() }
         settings.onChange = { [weak self] in
             // Published values change just after this runs.
@@ -75,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showSettings(tab: String = "model") {
         if settingsWindow == nil || tab != "model" {
             settingsWindow?.close()
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, tab: tab)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, journal: journal, tab: tab)))
             w.title = "Tandem Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
