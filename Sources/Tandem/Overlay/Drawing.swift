@@ -204,7 +204,25 @@ struct BoardView: View {
 }
 
 /// A picture made of many drawings that belong together. `paper` puts a sheet behind it.
-struct Sketch: Identifiable, Equatable { let id = UUID(); var name: String; var rect: CGRect; var paper: Bool }
+struct Sketch: Identifiable, Equatable {
+    let id = UUID()
+    var name: String
+    /// The room it takes, with its margin.
+    var rect: CGRect
+    var paper: Bool
+    /// The square it is drawn in, where 0,0 is on the screen, and how many points one unit is. Kept so it can be added to later.
+    let canvas: CGRect
+    var zero: CGPoint
+    var unit: CGFloat
+    /// From an earlier request.
+    var settled = false
+
+    init(name: String, rect: CGRect, paper: Bool) {
+        self.name = name; self.rect = rect; self.paper = paper; canvas = rect
+        zero = CGPoint(x: rect.minX + rect.width * 0.07, y: rect.minY + rect.height * 0.07)
+        unit = rect.width * 0.86 / 400
+    }
+}
 
 // MARK: One drawing
 
@@ -255,6 +273,7 @@ struct MarkView: View {
             case nil:
                 if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero)) }
                 else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bend: points.count > 2 ? points[1] : nil)) }
+                else if mark.straight { ink(Path { $0.addLines(points) }) }
                 else { ink(Smooth(points: points)) }
             }
             words

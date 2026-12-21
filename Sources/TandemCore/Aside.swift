@@ -22,6 +22,11 @@ public enum Aside: Equatable, Sendable {
             let name = String(t.dropFirst(lead.count))
             if ["haiku", "sonnet", "opus"].contains(name) { return .model(name) }
         }
+        // “Haiku” comes through as “Hi Chris” or “high coo”. Straight after the question there is little else it could be.
+        if asked, t.split(separator: " ").count <= 2 {
+            for (name, sounds) in [("haiku", ["hi ", "high", "hai", "hey c", "hey k", "hike", "hyc"]), ("sonnet", ["son", "sun"]), ("opus", ["opu", "opa", "open us", "oppo"])]
+                where sounds.contains(where: { (t + " ").hasPrefix($0) }) { return .model(name) }
+        }
         return nil
     }
 

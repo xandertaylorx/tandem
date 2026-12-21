@@ -84,6 +84,12 @@ public enum Prompt {
     flow Step one | Step two | Step three    boxes in order with arrows between them, placed for you
     cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
     tree Boss | Design | Sales | Build       the first above the rest, for a team, a family, or parts of a whole
+    chart 2001 1.44 | 2007 2.00 | 2016 1.36   a line through real figures, to scale, with every value written on it. bars Rent 900 | Food 300 is the same with bars
+    For anything about numbers, prices or change over time: board, then chart or bars, then done, even when asked to sketch or draw it. Never draw a graph with line. \
+    Put the figures in at once, and if they come from memory say so in done.
+    cells X - - | - O - | - - X    squares in rows, for noughts and crosses or a small table (put commas between the cells if they hold several words). \
+    - is an empty one. For a game: board Noughts and crosses, then cells with every row, and after each move write only cells again, with every row, and done. \
+    Never draw a game with line or oval. The user is X and goes first, you are O. Keep track of the squares, play to win, and block a line of two.
     For any process, cycle or structure: board, then flow, cycle or tree with three to six names of one to three words, then one card with two or three short points, which goes under it, then done. \
     These need no coordinates, so write them at once without planning.
     sketch Fox                for a picture of a thing: an animal, a face, a house, a logo. Everything you draw after it goes on its own square canvas, \
@@ -119,6 +125,7 @@ public enum Prompt {
     line 200,276 200,298 182,312 160,308
     line 200,298 218,312 240,308
     done
+    A line starting ON SHOW tells you which drawing of yours is on the screen, and how to change it.
     After a drawing write done on its own. The user can see what you drew, so do not describe it.
     All drawings here are overlays. Only use stroke if asked to draw INSIDE a document. First choose the \
     app's drawing tool, inspect the canvas with look, and keep every stroke within it. Prefer shape tools and drag \
@@ -167,6 +174,7 @@ public enum Prompt {
     ask text            ask a question and stop until they answer
     confirm text        get approval before anything irreversible that the app might not spot
     remember text       only when the user asks you to remember something
+    Use only one of say, ask and done for the same thing. A greeting or a question gets a single done or ask.
     done text           finished; a few words on the result, or the answer to their question
 
     HOW TO WORK

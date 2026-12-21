@@ -30,6 +30,12 @@ public enum MediaKey: String, Equatable, Sendable, CaseIterable { case play, nex
 /// How named boxes are arranged: one after another, round in a circle, or the first above the rest.
 public enum Steps: String, Sendable { case flow, cycle, tree }
 
+/// One value on a chart. `text` is the figure as it was written, with its currency or unit.
+public struct ChartPoint: Equatable, Sendable {
+    public let label: String, value: Double, text: String
+    public init(label: String, value: Double, text: String) { self.label = label; self.value = value; self.text = text }
+}
+
 public enum Command: Equatable, Sendable {
     case click(Target, ClickKind)
     case hover(Target)
@@ -64,6 +70,10 @@ public enum Command: Equatable, Sendable {
     case link(String, String, String)
     /// Steps laid out by the app: in order, or round in a circle.
     case flow([String], Steps)
+    /// Real figures, plotted to scale by the app: a line, or bars.
+    case chart([ChartPoint], bars: Bool)
+    /// Rows of squares, for a game or a table. An empty string is an empty square.
+    case cells([[String]])
     /// A clean sheet to draw and write on.
     case board(String)
     /// What follows is drawn on a canvas of its own, 400 by 400, which the app puts somewhere clear.
@@ -106,6 +116,15 @@ public enum Command: Equatable, Sendable {
     /// Means the same whatever is in front, so the person can carry on using the Mac meanwhile.
     public var independent: Bool {
         switch self { case .open, .quit, .url, .media: return true; default: return false }
+    }
+
+    /// Draws above the screen rather than in an app, and makes something new instead of pointing at what is there.
+    public var floats: Bool {
+        switch self {
+        case .sketch, .board, .flow, .chart, .cells, .line, .area: return true
+        case .mark(let kind, .rect, _), .mark(let kind, .point, _): return !kind.points
+        default: return false
+        }
     }
 
     /// Moves the real pointer for as long as it runs, so it cannot share it with the person.
@@ -154,6 +173,8 @@ public enum Command: Equatable, Sendable {
         case .line, .area: return "Draw"
         case .connect, .link: return "Draw an arrow"
         case .flow: return "Draw the steps"
+        case .chart: return "Draw a chart"
+        case .cells: return "Draw a grid"
         case .board(let s): return s.isEmpty ? "Open a board" : s
         case .sketch(let s): return s.isEmpty ? "Sketch" : "Sketch \(s)"
         case .card(_, let lines): return lines.first ?? "Show a card"
@@ -307,6 +328,16 @@ public enum CommandParser {
             let parts = rest.replacingOccurrences(of: " -> ", with: "|").split(separator: "|")
                 .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
             return parts.count < 2 ? nil : .flow(Array(parts.prefix(8)), Steps(rawValue: verb) ?? .flow)
+        case "chart", "bars":
+            let points = rest.split(separator: rest.contains("|") ? "|" : ",").compactMap { figure(String($0)) }
+            return points.count < 2 ? nil : .chart(Array(points.prefix(60)), bars: verb == "bars")
+        case "cells":
+            let rows = rest.split(separator: "|").map { row -> [String] in
+                let row = row.trimmingCharacters(in: .whitespaces)
+                let parts = row.contains(",") ? row.components(separatedBy: ",") : row.split(separator: " ").map(String.init)
+                return parts.prefix(9).map { let c = unquote($0.trimmingCharacters(in: .whitespaces)); return ["-", ".", "_"].contains(c) ? "" : c }
+            }.filter { !$0.isEmpty }
+            return rows.count < 2 ? nil : .cells(Array(rows.prefix(9)))
         case "connect":
             if let arrow = rest.range(of: " -> ") {
                 let from = unquote(rest[..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)), tail = String(rest[arrow.upperBound...])
@@ -350,6 +381,18 @@ public enum CommandParser {
             }
             return .mark(kind, t, unquote(label).replacingOccurrences(of: "\\n", with: "\n"))
         }
+    }
+
+    /// “2007 £2.00”, “2007: 2.00” or “Rent 1.2k”: a name, then its value.
+    private static func figure(_ s: String) -> ChartPoint? {
+        let words = s.split(separator: " ").map(String.init)
+        guard words.count > 1, let text = words.last else { return nil }
+        let bare = text.lowercased().filter { !"£$€¥%~,+".contains($0) }
+        let sizes: [(String, Double)] = [("bn", 1e9), ("k", 1e3), ("m", 1e6), ("b", 1e9)]
+        let size = sizes.first { bare.hasSuffix($0.0) }
+        guard let n = finite(String(bare.dropLast(size?.0.count ?? 0))) else { return nil }
+        let label = unquote(words.dropLast().joined(separator: " ")).trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+        return label.isEmpty ? nil : ChartPoint(label: label, value: n * (size?.1 ?? 1), text: text)
     }
 
     private static func finite(_ text: String) -> Double? {

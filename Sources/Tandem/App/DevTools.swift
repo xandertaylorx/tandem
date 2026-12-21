@@ -115,6 +115,11 @@ enum DevTools {
             var parser = CommandStream(), skipped = 0, reply = ""
             for c in parser.feed(text + "\n") {
                 switch c {
+                case .line(let p), .area(let p): o.resume(p)
+                case .mark(let k, .rect(let r), _) where !k.points: o.resume([r.origin, CGPoint(x: r.maxX, y: r.maxY)])
+                default: break
+                }
+                switch c {
                 case .mark(let k, let t, let s):
                     var r = box(t)
                     if case .element = t { skipped += 1; continue }
@@ -128,6 +133,10 @@ enum DevTools {
                 case .flow(let n, let kind):
                     if o.model.board == nil { o.board("", in: b, on: b, clutter()) }
                     o.flow(n, kind)
+                case .chart(let data, let bars): if o.model.board == nil { o.board("", in: b, on: b, clutter()) }; o.chart(data, bars: bars)
+                case .cells(let rows): if o.model.board == nil { o.board("", in: b, on: b, clutter()) }; o.cells(rows)
+                // Stands for the end of a request in a file of several.
+                case .look: o.endSketch(); o.settle()
                 case .link(let x, let y, let s): o.link(x, y, s)
                 case .sketch(let s): o.sketch(s, in: b, on: b, clutter())
                 case .card(let p, let l): o.card(p, l, in: b)

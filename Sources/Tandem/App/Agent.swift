@@ -236,7 +236,7 @@ final class Agent: ObservableObject {
             if answer != nil { return }
         }
         self.spoken = spoken
-        let plan = Instant.plan(text) { Apps.find($0) != nil }
+        let plan = Instant.plan(text, drawing: !overlay.isEmpty) { Apps.find($0) != nil }
         if running, usingModel {
             // “…and then bold it” joins the queue. The step in hand carries on.
             if phase != .suspended, plan == nil, ["and ", "then ", "also ", "after that", "when you're done", "next "].contains(where: { t.hasPrefix($0) }) {
@@ -428,8 +428,11 @@ final class Agent: ObservableObject {
         try await prepare()
         try Task.checkCancellation()
         observer.stream.recording = settings.pictures != .never && seesImages
+        overlay.settle()
+        corrected = false
         var note = "USER: \(request)" + (continuing ? "" : spoken)
         if !continuing, !log.isEmpty { note += "\nALREADY DONE, do not repeat: " + log.map(\.text).joined(separator: "; ") }
+        if let shown = overlay.shown { note += "\n" + shown }
         if continuing {
             let history = log.suffix(12).map { ($0.failed ? "Interrupted or failed: " : "Attempted: ") + $0.text }
             note += "\nResuming after interruption. Follow the latest correction. Inspect what succeeded before continuing. Do not repeat completed actions.\n" + history.joined(separator: "\n")
@@ -460,6 +463,8 @@ final class Agent: ObservableObject {
                 throw ProviderError("\(now.map.app) is on the private list, so Tandem will not look at it or use it.")
             }
             let looked = CFAbsoluteTimeGetCurrent()
+            onWhiteboard = Whiteboard.isOne(app: now.map.app, window: now.map.window)
+            if step == 0, onWhiteboard { note += "\n" + Whiteboard.note }
             overlay.model.working = settings.guide ? nil : now.map.display
             // Anything bigger is a page or a list, not something to press.
             let most = now.map.display.width * now.map.display.height * 0.04
@@ -513,10 +518,16 @@ final class Agent: ObservableObject {
 
             // Models like to announce what they made of a request, or to work things out on the page. Loose lines
             // are only worth showing when they turn out to be the whole answer.
-            var remarks: [String] = [], busy = false
+            var remarks: [String] = [], busy = false, previous: Command?
             func take(_ commands: [Command]) async throws {
                 for c in commands where next == .proceed {
                     if case .prose(let s) = c { remarks.append(s); acted += 1; continue }
+                    // “What would you like?” does not need asking twice.
+                    if case .say(let s) = previous, s.hasSuffix("?") {
+                        if case .done = c { next = .finished; continue }
+                        if case .ask = c { asking = true; next = .finished; continue }
+                    }
+                    previous = c
                     // An answer followed by a shorter summary of itself: the answer is what was asked for.
                     if case .done(let s) = c, !busy, !remarks.isEmpty, remarks.joined().count > s.count {
                         next = await execute(.done(remarks.joined(separator: " ")), now, &notes)
@@ -742,6 +753,19 @@ final class Agent: ObservableObject {
 
     private func execute(_ c: Command, _ now: Observation, _ notes: inout [String]) async -> Next {
         guard !Task.isCancelled else { return .finished }
+        if c.floats, onWhiteboard, !corrected, Whiteboard.meant(by: goal) {
+            corrected = true
+            notes.append("Not drawn: that would only float above the whiteboard. They want it on the whiteboard itself. " + Whiteboard.note)
+            return .look
+        }
+        // A picture already on show is carried on with, rather than drawn over the screen at large.
+        switch c {
+        case .line(let p), .area(let p): overlay.resume(p)
+        case .mark(let kind, .rect(let r), _) where !kind.points: overlay.resume([r.origin, CGPoint(x: r.maxX, y: r.maxY)])
+        case .mark(let kind, .point(let p), _) where !kind.points: overlay.resume([p])
+        case .link: overlay.resume([.zero])
+        default: break
+        }
         switch c {
         case .say(let s), .prose(let s): message = s; speak(s); return .proceed
         case .done(let s):
@@ -820,6 +844,14 @@ final class Agent: ObservableObject {
             if overlay.model.board == nil { await overlay.board("", in: stage(now)) }
             overlay.flow(names, kind)
             return .proceed
+        case .chart(let data, let bars):
+            if overlay.model.board == nil { overlay.endSketch(); await overlay.board("", in: stage(now)) }
+            overlay.chart(data, bars: bars)
+            return .proceed
+        case .cells(let rows):
+            if overlay.model.board == nil { overlay.endSketch(); await overlay.board("", in: stage(now)) }
+            overlay.cells(rows)
+            return .proceed
         case .link(let a, let b, let text): overlay.link(a, b, text); return .proceed
         case .card(let place, let lines): overlay.card(place, lines, in: stage(now)); return .proceed
         case .sketch(let name): await overlay.sketch(name, in: stage(now)); return .proceed
@@ -865,9 +897,11 @@ final class Agent: ObservableObject {
         // The person always wins. If they used the Mac, look again before doing anything.
         let free = c.independent
         let yielded = free ? false : await waitForUser()
-        if free { observedRevision = input.revision }
+        // A command that needed no thinking was said this moment. Letting go of the talk key is not a change of mind.
+        let instant = !usingModel
+        if free || instant { observedRevision = input.revision }
         if c.usesPointer { for _ in 0..<40 where input.moving && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) } }
-        if yielded || input.revision != observedRevision {
+        if yielded && !instant || input.revision != observedRevision {
             notes.append("The user used the Mac just now, so the screen may be different. “\(c.summary)” was not done.")
             return .look
         }
@@ -1012,7 +1046,8 @@ final class Agent: ObservableObject {
             return .ok
         case .menu(let path): return await actuator.menu(path, pid: pid)
         case .key(let k):
-            guard !focus.secure, await keyboardReady(), mayType(pid) else { return .failed("the keyboard is busy or secure") }
+            guard !focus.secure, !IsSecureEventInputEnabled() else { return .failed("a password field has the keyboard") }
+            guard await keyboardReady(), mayType(pid) else { return .failed("the keyboard was busy") }
             return await actuator.key(k)
         case .hold(let k, let s):
             guard !focus.secure, await keyboardReady(), mayType(pid) else { return .failed("the keyboard is busy or secure") }
@@ -1070,6 +1105,11 @@ final class Agent: ObservableObject {
         !Task.isCancelled && !input.busy && !IsSecureEventInputEnabled() && input.revision == observedRevision
             && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
+
+    /// The app in front is a whiteboard, where drawing can mean on the page itself.
+    private var onWhiteboard = false
+    /// It has been told once to draw on the page. After that it does as it thinks best.
+    private var corrected = false
 
     private func keyboardReady() async -> Bool {
         for _ in 0..<600 {

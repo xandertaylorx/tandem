@@ -26,6 +26,8 @@ struct Mark: Identifiable, Equatable {
     /// The sketch or diagram it is part of.
     var sketch: UUID?
     var tone = Tone()
+    /// Figures are joined by straight lines. A curve would invent values in between.
+    var straight = false
 }
 
 struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect; var color: RGB; var background: RGB? }
@@ -210,11 +212,21 @@ final class Overlay {
 
     func sketch(_ name: String, in window: CGRect, on bounds: CGRect, _ clutter: Clutter?) {
         endSketch()
+        // The same picture drawn again takes the place of the old one.
+        if let old = model.sketches.last(where: { $0.settled && !name.isEmpty && $0.name.lowercased() == name.lowercased() }) {
+            model.marks.removeAll { $0.sketch == old.id }
+            model.sketches.removeAll { $0.id == old.id }
+            open(Sketch(name: name, rect: old.canvas, paper: old.paper))
+            return
+        }
         let area = visible(bounds)
         let near = subject ?? model.sketches.last?.rect ?? CGRect(x: window.midX, y: window.midY, width: 0, height: 0)
         // The reply can move out of the way; the picture gets first choice.
         let found = Layout.canvas(near: near, in: area, solid: solid(), clutter: clutter)
-        let s = Sketch(name: name, rect: found.rect, paper: found.paper)
+        open(Sketch(name: name, rect: found.rect, paper: found.paper))
+    }
+
+    private func open(_ s: Sketch) {
         canvas = s
         model.sketches.append(s)
         reseat(s.rect)
@@ -224,8 +236,7 @@ final class Overlay {
     func place(_ p: CGPoint, _ map: ScreenMap) -> CGPoint {
         if canvas == nil, let b = openBoard { return CGPoint(x: b.zero.x + p.x * b.unit, y: b.zero.y + p.y * b.unit) }
         guard let c = canvas else { return map.toScreen(p) }
-        let r = c.rect.insetBy(dx: c.rect.width * 0.07, dy: c.rect.height * 0.07)
-        return CGPoint(x: r.minX + p.x * r.width / 400, y: r.minY + p.y * r.height / 400)
+        return CGPoint(x: c.zero.x + p.x * c.unit, y: c.zero.y + p.y * c.unit)
     }
 
     func place(_ r: CGRect, _ map: ScreenMap) -> CGRect {
@@ -235,6 +246,29 @@ final class Overlay {
 
     var sketching: Bool { canvas != nil || openBoard != nil }
 
+    /// Shapes with no canvas of their own carry on with the picture already on show, in the coordinates it was drawn in.
+    /// Without this, a move in a game or “add a hat” would land wherever those numbers happen to be on the screen.
+    func resume(_ points: [CGPoint]) {
+        guard canvas == nil, !drawingBoard, !points.isEmpty else { return }
+        func fits(_ w: CGFloat, _ h: CGFloat) -> Bool { points.allSatisfy { $0.x > -40 && $0.y > -40 && $0.x < w + 40 && $0.y < h + 40 } }
+        if let s = model.sketches.last { if fits(400, 400) { canvas = s } }
+        else if model.board != nil, fits(Board.units.width, Board.units.height) { drawingBoard = true }
+    }
+
+    /// A new request begins: what is on show now is finished, but can still be added to.
+    func settle() { for i in model.sketches.indices { model.sketches[i].settled = true } }
+
+    /// What the model needs to know about its own drawings, which are not in the map.
+    var shown: String? {
+        if let s = model.sketches.last {
+            return "ON SHOW: your sketch “\(s.name)”. Shapes written now without a sketch line are added to it, in the same 0 to 400 coordinates. To redraw it write sketch \(s.name) again; it stays in the same place, so do not clear first."
+        }
+        if let b = model.board {
+            return "ON SHOW: your board “\(b.title)”. Written now without a board line: flow, cycle, tree, chart, bars or cells replaces what is on it, card replaces its notes, and shapes are added to it in the same coordinates. Do not clear first."
+        }
+        return nil
+    }
+
     /// The diagram being drawn. Until it is finished, points are measured on it.
     private var openBoard: Board? { drawingBoard ? model.board : nil }
     private var drawingBoard = false
@@ -242,23 +276,27 @@ final class Overlay {
     /// Tidies up: a picture that ran over its edges, or huddles in a corner, is fitted to its canvas.
     /// Returns false if nothing was drawn on it.
     @discardableResult func endSketch() -> Bool {
-        guard let c = canvas else { return endBoard() }
+        guard var c = canvas else { return endBoard() }
         canvas = nil
         defer {
             // A margin, so the picture never touches the edge of its paper or the close button.
             if let i = model.sketches.firstIndex(where: { $0.id == c.id }) {
-                let r = c.rect.insetBy(dx: -14, dy: -14)
+                let r = c.canvas.insetBy(dx: -14, dy: -14)
+                model.sketches[i].zero = c.zero
+                model.sketches[i].unit = c.unit
                 model.sketches[i].rect = CGRect(x: r.minX, y: r.minY - 14, width: r.width, height: r.height + 14)
             }
         }
         let mine = model.marks.indices.filter { model.marks[$0].sketch == c.id }
         guard let first = mine.first else { model.sketches.removeAll { $0.id == c.id }; return false }
         let all = mine.dropFirst().reduce(model.marks[first].rect) { $0.union(model.marks[$1].rect) }
-        let space = c.rect.insetBy(dx: c.rect.width * 0.07, dy: c.rect.height * 0.07)
+        let space = c.canvas.insetBy(dx: c.canvas.width * 0.07, dy: c.canvas.height * 0.07)
         guard all.width > 1, all.height > 1 else { return true }
         let k = min(1.6, space.width / all.width, space.height / all.height)
-        guard !c.rect.insetBy(dx: 4, dy: 4).contains(all) || k > 1.2 else { return true }
+        guard !c.canvas.insetBy(dx: 4, dy: 4).contains(all) || k > 1.2 else { return true }
         func move(_ p: CGPoint) -> CGPoint { CGPoint(x: space.midX + (p.x - all.midX) * k, y: space.midY + (p.y - all.midY) * k) }
+        c.zero = move(c.zero)
+        c.unit *= k
         for i in mine {
             let r = model.marks[i].rect, o = move(r.origin)
             model.marks[i].rect = CGRect(x: o.x, y: o.y, width: r.width * k, height: r.height * k)
@@ -393,11 +431,13 @@ final class Overlay {
 
     func board(_ title: String, in window: CGRect, on bounds: CGRect, _ clutter: Clutter?) {
         let near = subject ?? CGRect(x: window.midX, y: window.midY, width: 0, height: 0)
+        // The same board written again stays where it is.
+        let old = model.board.flatMap { !title.isEmpty && $0.title.lowercased() == title.lowercased() ? $0.area : nil }, beside = boardNear
         clear()
         boardClutter = clutter
-        boardNear = near
+        boardNear = old == nil ? near : beside
         let k = Words.scale(bounds.width)
-        var b = Board(title: title, area: .zero, inside: .zero, scale: k)
+        var b = Board(title: title, area: old ?? .zero, inside: .zero, scale: k)
         b.unit = 0.9 * k
         model.board = b
         drawingBoard = true
@@ -447,6 +487,7 @@ final class Overlay {
         let dx = max(0, room.minX - b.area.minX) - max(0, b.area.maxX - room.maxX), dy = max(0, room.minY - b.area.minY) - max(0, b.area.maxY - room.maxY)
         b.area = b.area.offsetBy(dx: dx, dy: dy)
         b.inside = b.inside.offsetBy(dx: dx, dy: dy)
+        b.zero = CGPoint(x: b.zero.x + dx, y: b.zero.y + dy)
         for i in model.marks.indices where model.marks[i].sketch == b.id {
             model.marks[i].rect = model.marks[i].rect.offsetBy(dx: dx, dy: dy)
             model.marks[i].points = model.marks[i].points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
@@ -458,7 +499,8 @@ final class Overlay {
     /// Steps with arrows between them. The app decides where everything goes. Needs a board.
     func flow(_ names: [String], _ kind: Steps) {
         guard let b = model.board else { return }
-        model.marks.removeAll { $0.step != nil }
+        drawingBoard = true
+        model.marks.removeAll { $0.sketch == b.id }
         steps = (names, kind)
         for (i, name) in names.enumerated() {
             var m = Mark(kind: .rect, rect: .zero, text: name, color: pen)
@@ -476,6 +518,120 @@ final class Overlay {
         }
         fitSteps()
         reseat()
+    }
+
+    /// Starts whatever fills the board afresh, with room for it.
+    private func fill(_ size: CGSize) -> Board? {
+        guard let b = model.board else { return nil }
+        drawingBoard = true
+        steps = nil
+        model.marks.removeAll { $0.sketch == b.id }
+        fit(size, on: bounds(b.area))
+        return model.board
+    }
+
+    private func put(_ m: Mark, on b: Board) {
+        var m = m
+        m.sketch = b.id
+        model.marks.append(m)
+    }
+
+    /// Words centred on a point of the board.
+    private func words(_ text: String, _ p: CGPoint, scale: CGFloat, on b: Board) {
+        let size = Words.size(text, .note, scale)
+        var m = Mark(kind: .note, rect: CGRect(origin: p, size: .zero), text: text, color: pen)
+        m.scale = scale
+        m.label = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+        put(m, on: b)
+    }
+
+    /// Figures drawn to scale, each with its value beside it. Needs a board.
+    func chart(_ data: [ChartPoint], bars: Bool) {
+        guard let k = model.board?.scale, data.count > 1, let b = fill(CGSize(width: 470 * k, height: 250 * k)) else { return }
+        let plot = CGRect(x: b.inside.minX + 26 * k, y: b.inside.minY + 30 * k, width: b.inside.width - 52 * k, height: b.inside.height - 66 * k)
+        let values = data.map(\.value), low = values.min()!, high = values.max()!, spread = high - low
+        let bottom = bars ? min(0, low) : spread == 0 ? low - 1 : low - spread * 0.12, top = bars ? max(0, high) : spread == 0 ? high + 1 : high
+        func y(_ v: Double) -> CGFloat { plot.maxY - plot.height * CGFloat((v - bottom) / max(top - bottom, .leastNonzeroMagnitude)) }
+        // Years are spaced by how far apart they are.
+        let years = data.compactMap { Double($0.label) }, timed = !bars && years.count == data.count && zip(years, years.dropFirst()).allSatisfy(<)
+        let each = plot.width / CGFloat(data.count)
+        let xs = data.indices.map { i in
+            bars ? plot.minX + each * (CGFloat(i) + 0.5) : timed ? plot.minX + plot.width * CGFloat((years[i] - years[0]) / (years.last! - years[0]))
+                : plot.minX + plot.width * CGFloat(i) / CGFloat(data.count - 1)
+        }
+        let points = data.indices.map { CGPoint(x: xs[$0], y: y(values[$0])) }, base = bars ? y(0) : plot.maxY
+        put(Mark(kind: nil, rect: CGRect(x: b.inside.minX, y: base, width: b.inside.width, height: 0),
+                 points: [CGPoint(x: b.inside.minX, y: base), CGPoint(x: b.inside.maxX, y: base)], color: Palette.quiet, width: 1.2), on: b)
+        if bars {
+            let w = min(54 * k, each * 0.62)
+            for p in points { put(Mark(kind: .rect, rect: CGRect(x: p.x - w / 2, y: min(p.y, base), width: w, height: max(1.5, abs(p.y - base))), color: pen), on: b) }
+        } else {
+            var line = Mark(kind: nil, rect: CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height), points: points, color: pen, width: 2.4)
+            line.straight = true
+            put(line, on: b)
+            for p in points {
+                var dot = Mark(kind: nil, rect: CGRect(x: p.x, y: p.y, width: 0, height: 0), points: [p, CGPoint(x: p.x + 0.1, y: p.y)], color: pen, width: 8 * k)
+                dot.straight = true
+                put(dot, on: b)
+            }
+        }
+        // Values go above a point, or under it at the bottom of a dip. Names go along the bottom, as many as fit.
+        var used: [CGRect] = []
+        let small = 0.86 * k, trail = bars ? [] : Layout.trail(points, width: 3)
+        for (i, d) in data.enumerated() {
+            let size = Words.size(d.text, .note, small), p = points[i]
+            let dip = bars ? values[i] < 0 : i > 0 && i < data.count - 1 && values[i] < values[i - 1] && values[i] < values[i + 1]
+            let beside = size.width / 2 + 2 * k, up = dip ? 1.0 : -1.0
+            let spots = [CGPoint(x: p.x, y: p.y + up * 17 * k), CGPoint(x: p.x, y: p.y - up * 17 * k), CGPoint(x: p.x + beside, y: p.y - 9 * k), CGPoint(x: p.x - beside, y: p.y - 9 * k)]
+            func box(_ c: CGPoint) -> CGRect { CGRect(x: c.x - size.width / 2 + 6, y: c.y - size.height / 2 + 4, width: size.width - 12, height: size.height - 8) }
+            let free = spots.prefix(bars ? 2 : 4).filter { s in !used.contains { $0.intersects(box(s)) } && (box(s).maxY < base || bars) }
+            guard let spot = free.first(where: { s in !trail.contains { $0.intersects(box(s)) } }) ?? free.first else { continue }
+            used.append(box(spot))
+            words(d.text, spot, scale: small, on: b)
+        }
+        var named: [CGRect] = []
+        for i in [data.count - 1] + Array(0..<data.count - 1) {
+            let size = Words.size(data[i].label, .note, small)
+            let r = CGRect(x: xs[i] - size.width / 2 + 7, y: 0, width: size.width - 14, height: 1)
+            if named.contains(where: { $0.insetBy(dx: -4, dy: 0).intersects(r) }) { continue }
+            named.append(r)
+            words(data[i].label, CGPoint(x: xs[i], y: plot.maxY + 20 * k), scale: small, on: b)
+        }
+    }
+
+    /// Rows of squares: noughts and crosses, or a small table. The app keeps everything inside its square. Needs a board.
+    func cells(_ rows: [[String]]) {
+        let across = rows.map(\.count).max() ?? 0
+        guard let k = model.board?.scale, across > 0 else { return }
+        let game = rows.joined().allSatisfy { $0.count <= 2 }
+        let widest = rows.joined().map { Words.size($0, .note, k).width }.max() ?? 0
+        let tallest = rows.joined().map { Words.size($0, .note, k).height }.max() ?? 0
+        let square = (across > 5 || rows.count > 5 ? 44 : 78) * k, w = game ? square : widest + 14 * k, h = game ? square : tallest + 10 * k
+        guard let b = fill(CGSize(width: w * CGFloat(across), height: h * CGFloat(rows.count))) else { return }
+        func line(_ from: CGPoint, _ to: CGPoint, _ color: RGB, _ width: Double) {
+            put(Mark(kind: nil, rect: CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y)), points: [from, to], color: color, width: width), on: b)
+        }
+        let a = b.inside
+        for i in 1..<rows.count { let y = a.minY + h * CGFloat(i); line(CGPoint(x: a.minX, y: y), CGPoint(x: a.maxX, y: y), Palette.quiet, game ? 2 : 1) }
+        if game, across > 1 { for i in 1..<across { let x = a.minX + w * CGFloat(i); line(CGPoint(x: x, y: a.minY), CGPoint(x: x, y: a.maxY), Palette.quiet, 2) } }
+        for (r, row) in rows.enumerated() {
+            for (c, text) in row.enumerated() where !text.isEmpty {
+                let cell = CGRect(x: a.minX + w * CGFloat(c), y: a.minY + h * CGFloat(r), width: w, height: h), i = cell.insetBy(dx: w * 0.27, dy: h * 0.27)
+                switch game ? text.uppercased() : "" {
+                case "X":
+                    line(CGPoint(x: i.minX, y: i.minY), CGPoint(x: i.maxX, y: i.maxY), b.ink, 4 * k)
+                    line(CGPoint(x: i.maxX, y: i.minY), CGPoint(x: i.minX, y: i.maxY), b.ink, 4 * k)
+                case "O":
+                    let ring = (0...28).map { n in let t = Double(n) / 28 * 2 * .pi; return CGPoint(x: i.midX + cos(t) * i.width / 2, y: i.midY + sin(t) * i.height / 2) }
+                    put(Mark(kind: nil, rect: i, points: ring, color: Palette.clay, width: 4 * k), on: b)
+                default: words(text, CGPoint(x: cell.midX, y: cell.midY), scale: game ? k * 1.5 : k, on: b)
+                }
+            }
+        }
+        // Keeps the outer squares whole when only a few are filled.
+        var edge = Mark(kind: .rect, rect: a, color: Palette.quiet)
+        edge.hidden = true
+        put(edge, on: b)
     }
 
     private func fitSteps() {
@@ -563,6 +719,7 @@ final class Overlay {
         if model.board != nil {
             model.board?.noteTitle = lines[0]
             model.board?.notes = Array(lines.dropFirst())
+            drawingBoard = true
             if steps != nil { fitSteps() }
             return
         }

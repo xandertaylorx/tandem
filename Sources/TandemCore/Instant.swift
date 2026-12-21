@@ -153,7 +153,12 @@ public enum Instant {
 
     /// Everything a request asks for, when all of it can be done without a model: “open Notes, close Safari and turn it up”.
     /// `isApp` says whether a name is an installed app, so an unknown one is never guessed at.
-    public static func plan(_ text: String, isApp: (String) -> Bool) -> [Action]? {
+    /// `drawing` says whether Tandem has something on the screen. Then “close that” means the drawing, not the page under it.
+    public static func plan(_ text: String, drawing: Bool = false, isApp: (String) -> Bool) -> [Action]? {
+        let bare = plain(text).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?,\n"))
+        if drawing, dismissals.contains(bare) { return [.run([.clear])] }
+        // “Let’s play…” is the start of a game, not the play button.
+        if bare == "play", text.lowercased().replacingOccurrences(of: "’", with: "'").contains("let's") { return nil }
         func known(_ a: Action) -> Action? {
             switch a {
             case .openApp(let name): return isApp(name) ? a : sites[name].map { .run([.url($0)]) }
@@ -194,6 +199,17 @@ public enum Instant {
         }
         return out
     }
+
+    private static let dismissals: Set<String> = {
+        var out: Set = ["close", "close up", "clear up", "done with that", "that's enough", "no more drawing"]
+        for verb in ["close", "clear", "remove", "hide", "delete", "get rid of", "dismiss"] {
+            for thing in ["it", "that", "this", "that one", "them", "those"] { out.insert("\(verb) \(thing)") }
+            for lead in ["the ", "that ", "this ", "your ", ""] {
+                for thing in ["drawing", "drawings", "diagram", "sketch", "chart", "graph", "card", "picture", "board", "grid", "game"] { out.insert("\(verb) \(lead)\(thing)") }
+            }
+        }
+        return out
+    }()
 
     private static let apps: Set<String> = ["chrome", "drive", "docs", "sheets", "maps", "music", "calendar", "earth", "meet", "slides"]
 
@@ -244,7 +260,9 @@ public enum Instant {
         "quit": ["cmd+q"], "quit this": ["cmd+q"], "quit this app": ["cmd+q"], "close this app": ["cmd+q"], "close the app": ["cmd+q"],
         "press enter": ["return"], "hit enter": ["return"], "press return": ["return"], "minimise": ["cmd+m"], "minimize this": ["cmd+m"],
         "exit full screen": ["ctrl+cmd+f"], "save it": ["cmd+s"], "save this": ["cmd+s"], "paste it": ["cmd+v"], "copy this": ["cmd+c"],
-        "close this tab": ["cmd+w"],
+        "close this tab": ["cmd+w"], "close that tab": ["cmd+w"],
+        // “Tab” is often heard as “top”.
+        "close the top": ["cmd+w"], "close that top": ["cmd+w"], "close this top": ["cmd+w"], "open new top": ["cmd+t"], "open a new top": ["cmd+t"],
         "reopen tab": ["cmd+shift+t"], "next tab": ["ctrl+tab"], "previous tab": ["ctrl+shift+tab"],
         "new window": ["cmd+n"], "undo": ["cmd+z"], "undo that": ["cmd+z"], "redo": ["cmd+shift+z"],
         "copy": ["cmd+c"], "copy that": ["cmd+c"], "paste": ["cmd+v"], "cut": ["cmd+x"],
