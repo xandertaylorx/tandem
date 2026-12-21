@@ -48,7 +48,7 @@
     slides: {
       app:'Keynote', duration:9,
       summary:'Center a title and add a subtitle in Keynote.',
-      description:'The gold cursor drags Dune Studies to the center of the photograph, inserts a text box and types a subtitle.',
+      description:'The orange cursor drags Dune Studies to the center of the photograph, inserts a text box and types a subtitle.',
       render(t) {
         const title = el('cover-title'), k = ease(2.15,3.3);
         title.style.left = mix(38,50,k)+'%';

@@ -171,7 +171,8 @@ final class DrawingTests: XCTestCase {
     }
 
     func testDiagrams() {
-        XCTAssertEqual(CommandParser.parse("flow A | B -> C"), .flow(["A", "B", "C"], cycle: false))
+        XCTAssertEqual(CommandParser.parse("flow A | B -> C"), .flow(["A", "B", "C"], .flow))
+        XCTAssertEqual(CommandParser.parse("tree Boss | Design | Build"), .flow(["Boss", "Design", "Build"], .tree))
         XCTAssertEqual(CommandParser.parse("connect i < 5 ? -> Run body: yes"), .link("i < 5 ?", "Run body", "yes"))
         XCTAssertEqual(CommandParser.parse("oval 540,260 200,160 head"), .mark(.oval, .rect(CGRect(x: 540, y: 260, width: 200, height: 160)), "head"))
         XCTAssertEqual(CommandParser.parse("card right Title | one | two"), .card(.right, ["Title", "one", "two"]))
@@ -331,7 +332,8 @@ final class ReplyPlacementTests: XCTestCase {
         let half = Layout.canvas(near: middle, in: screen, solid: [], clutter: picture([CGRect(x: 0, y: 0, width: 760, height: 900)], on: screen))
         XCTAssertFalse(half.paper)
         XCTAssertGreaterThan(half.rect.minX, 750)
-        XCTAssertGreaterThan(half.rect.width, 400, "as big as the space allows")
+        XCTAssertGreaterThan(half.rect.width, 260, "big enough to read")
+        XCTAssertLessThan(half.rect.width, 400, "but never most of the screen")
         let full = Layout.canvas(near: middle, in: screen, solid: [], clutter: picture([screen], on: screen))
         XCTAssertTrue(full.paper)
         let second = Layout.canvas(near: half.rect, in: screen, solid: [half.rect], clutter: picture([], on: screen))

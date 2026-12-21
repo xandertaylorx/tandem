@@ -30,3 +30,9 @@ Tandem uses local rules, visible labels, app identities, focus checks and explic
 - A simple text alert checks the front app for up to ten minutes. It can match text already present and can miss short-lived changes. Switching apps ends the watch. Resuming starts a new watch.
 - A stroke uses the selected tool in the document. Choose the tool first and review the destination. For a temporary annotation use an overlay line.
 - Tandem remains a native Mac application. There is no Windows client or direct access to Skydive's audiovisual model in this project.
+
+## How it draws
+
+Seen in the [launch livestream](https://openai.com/index/meet-skydive/), December 2026. Skydive never covers the screen with a sheet. Drawings are small and sit in empty space beside the work: a scissors sketch with a one-word caption, a score above each player's head, and a reference clock about a sixth of the window wide with a three-line list under it. Lines are thin, words are few and have no box unless they need one, and text is dark on light areas and light on dark ones.
+
+Tandem follows the same rules in its own style. Words have no plate over empty screen and a plain dark or light one elsewhere. Diagrams are cards sized to their contents, placed by the app in the clearest spot nearby. Cards, diagrams and sketches always show a close button.

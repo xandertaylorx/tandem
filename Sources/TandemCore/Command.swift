@@ -27,6 +27,9 @@ public enum MediaKey: String, Equatable, Sendable, CaseIterable { case play, nex
 
 /// One line of model output. Commands are deliberately tiny so the first one can run
 /// a few tokens into the response.
+/// How named boxes are arranged: one after another, round in a circle, or the first above the rest.
+public enum Steps: String, Sendable { case flow, cycle, tree }
+
 public enum Command: Equatable, Sendable {
     case click(Target, ClickKind)
     case hover(Target)
@@ -60,7 +63,7 @@ public enum Command: Equatable, Sendable {
     /// An arrow between two shapes, by the words in them.
     case link(String, String, String)
     /// Steps laid out by the app: in order, or round in a circle.
-    case flow([String], cycle: Bool)
+    case flow([String], Steps)
     /// A clean sheet to draw and write on.
     case board(String)
     /// What follows is drawn on a canvas of its own, 400 by 400, which the app puts somewhere clear.
@@ -300,10 +303,10 @@ public enum CommandParser {
             let lines = p[1].replacingOccurrences(of: "\\n", with: "|").split(separator: "|")
                 .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
             return lines.isEmpty ? nil : .card(place, Array(lines.prefix(9)))
-        case "flow", "cycle":
+        case "flow", "cycle", "tree":
             let parts = rest.replacingOccurrences(of: " -> ", with: "|").split(separator: "|")
                 .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
-            return parts.count < 2 ? nil : .flow(Array(parts.prefix(8)), cycle: verb == "cycle")
+            return parts.count < 2 ? nil : .flow(Array(parts.prefix(8)), Steps(rawValue: verb) ?? .flow)
         case "connect":
             if let arrow = rest.range(of: " -> ") {
                 let from = unquote(rest[..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)), tail = String(rest[arrow.upperBound...])

@@ -747,7 +747,7 @@ final class Agent: ObservableObject {
         case .done(let s):
             // The picture speaks for itself. “Here’s a cat” beside a cat is clutter.
             let opening = s.lowercased().replacingOccurrences(of: "’", with: "'")
-            let filler = overlay.sketching && s.count < 70 && ["here's", "here is", "drew ", "i drew", "a ", "done"].contains { opening.hasPrefix($0) }
+            let filler = overlay.sketching && s.count < 100 && ["here's", "here is", "drew ", "i drew", "a ", "done"].contains { opening.hasPrefix($0) }
             if !s.isEmpty, !filler { message = s; speak(s) }
             return .finished
         case .ask(let s): asking = true; message = s; speak(s); return .finished
@@ -814,20 +814,25 @@ final class Agent: ObservableObject {
             return .proceed
         case .board(let title):
             overlay.endSketch()
-            let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
-            overlay.board(title, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
+            await overlay.board(title, in: stage(now))
             return .proceed
-        case .flow(let names, let cycle):
-            overlay.endSketch()
-            let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
-            overlay.flow(names, cycle: cycle, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
+        case .flow(let names, let kind):
+            if overlay.model.board == nil { await overlay.board("", in: stage(now)) }
+            overlay.flow(names, kind)
             return .proceed
         case .link(let a, let b, let text): overlay.link(a, b, text); return .proceed
         case .card(let place, let lines): overlay.card(place, lines, in: stage(now)); return .proceed
         case .sketch(let name): await overlay.sketch(name, in: stage(now)); return .proceed
         case .area(let points): overlay.line(points.map { overlay.place($0, now.map) }, filled: true); return .proceed
         case .connect(let a, let b, let text):
-            guard let from = await actuator.locate(a, in: now.map), let to = await actuator.locate(b, in: now.map) else { return .proceed }
+            func find(_ t: Target) async -> CGRect? {
+                if overlay.sketching {
+                    if case .rect(let r) = t { return overlay.place(r, now.map) }
+                    if case .point(let p) = t { return CGRect(origin: overlay.place(p, now.map), size: .zero) }
+                }
+                return await actuator.locate(t, in: now.map)
+            }
+            guard let from = await find(a), let to = await find(b) else { return .proceed }
             overlay.connect(from, to, text)
             return .proceed
         case .line(let points): overlay.line(points.map { overlay.place($0, now.map) }); return .proceed

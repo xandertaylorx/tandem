@@ -9,17 +9,18 @@ public struct RGB: Equatable, Sendable {
         self.init(Double(hex >> 16 & 255) / 255, Double(hex >> 8 & 255) / 255, Double(hex & 255) / 255)
     }
 
-    public static let paper = RGB(hex: 0xFFFFFF), ink = RGB(hex: 0x1B1A19), plate = RGB(hex: 0x171615)
+    public static let paper = RGB(hex: 0xFFFFFF), ink = RGB(hex: 0x141413), plate = RGB(hex: 0x171615)
 
     private static let named: [String: UInt32] = [
-        "red": 0xFF453A, "orange": 0xFF9F0A, "yellow": 0xFFD60A, "gold": 0xFFC233, "amber": 0xFFC233, "green": 0x30D158,
-        "lime": 0x9BE22D, "mint": 0x4FE0C0, "teal": 0x2AB8C6, "cyan": 0x4CD2FF, "turquoise": 0x2AD4C9, "blue": 0x2F8CFF,
-        "navy": 0x1F3A8A, "indigo": 0x5E5CE6, "purple": 0xAF52DE, "violet": 0x9B5CFF, "magenta": 0xFF3DBE, "pink": 0xFF5C93,
-        "brown": 0xA2744A, "tan": 0xD2B48C, "white": 0xFFFFFF, "black": 0x1B1A19, "gray": 0x8E8E93, "grey": 0x8E8E93, "silver": 0xC7C7CC,
-        "sky": 0x87CEEB, "skyblue": 0x87CEEB, "forestgreen": 0x2E8B3D, "forest": 0x2E8B3D, "olive": 0x808000, "saddlebrown": 0x8B4513,
-        "sienna": 0xA0522D, "peru": 0xCD853F, "chocolate": 0x7B4A2B, "firebrick": 0xB22222, "crimson": 0xDC143C, "maroon": 0x800000,
-        "coral": 0xFF7F50, "salmon": 0xFA8072, "tomato": 0xFF6347, "peach": 0xFFCBA4, "beige": 0xF5E9D0, "cream": 0xFFF6DC, "ivory": 0xFFFFF0,
-        "wheat": 0xF5DEB3, "khaki": 0xE6D690, "lavender": 0xC9B8F0, "charcoal": 0x36454F, "slate": 0x64748B,
+        // Soft, slightly earthy versions, so whatever is picked goes together.
+        "red": 0xC4503A, "orange": 0xD97757, "yellow": 0xE5B84B, "gold": 0xD9A441, "amber": 0xD9A441, "green": 0x6F9460,
+        "lime": 0xA3B763, "mint": 0x8FC1A9, "teal": 0x4F9A94, "cyan": 0x7DB7CC, "turquoise": 0x63B5AC, "blue": 0x5B8DBF,
+        "navy": 0x2F4560, "indigo": 0x5F679E, "purple": 0x8A6FB0, "violet": 0x9A80C2, "magenta": 0xB85C8E, "pink": 0xDE98A0,
+        "brown": 0x8C6547, "tan": 0xD3B48C, "white": 0xFFFFFF, "black": 0x141413, "gray": 0x8F8D86, "grey": 0x8F8D86, "silver": 0xC9C7BE,
+        "sky": 0xA9CCE3, "skyblue": 0xA9CCE3, "forestgreen": 0x4E7A4E, "forest": 0x4E7A4E, "olive": 0x7F8048, "saddlebrown": 0x7A5134,
+        "sienna": 0x9C5C3D, "peru": 0xC28A54, "chocolate": 0x6B4630, "firebrick": 0xA63E30, "crimson": 0xB23A48, "maroon": 0x743036,
+        "coral": 0xE58B70, "salmon": 0xE8A08E, "tomato": 0xD2604A, "peach": 0xF2C7A5, "beige": 0xF0E6D2, "cream": 0xFBF3DF, "ivory": 0xFAF9F0,
+        "wheat": 0xEBD3A6, "khaki": 0xDCCB8E, "lavender": 0xC6BBDF, "charcoal": 0x3D3C38, "slate": 0x6A7480,
     ]
 
     public init?(name: String) {

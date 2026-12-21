@@ -124,11 +124,10 @@ enum DevTools {
                 case .area(let p): o.line(p.map { o.place($0, map) }, filled: true)
                 case .connect(let x, let y, let s): o.connect(box(x), box(y), s)
                 case .board(let s):
-                    let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
-                    o.board(s, in: CGRect(x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y))
-                case .flow(let n, let cycle):
-                    let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
-                    o.flow(n, cycle: cycle, in: CGRect(x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y))
+                    o.board(s, in: b, on: b, clutter())
+                case .flow(let n, let kind):
+                    if o.model.board == nil { o.board("", in: b, on: b, clutter()) }
+                    o.flow(n, kind)
                 case .link(let x, let y, let s): o.link(x, y, s)
                 case .sketch(let s): o.sketch(s, in: b, on: b, clutter())
                 case .card(let p, let l): o.card(p, l, in: b)
@@ -142,6 +141,7 @@ enum DevTools {
                 }
             }
             o.endSketch()
+            o.suit(all: clutter())
             if !reply.isEmpty {
                 let picture = clutter()
                 var bubble = Bubble(reply, scale: Bubble.scale(b))
@@ -149,10 +149,29 @@ enum DevTools {
                 bubble.dark = o.suits(dark: bubble.rect, picture)
                 o.model.bubble = bubble
             }
-            guard let image = ImageRenderer(content: page(value(4).flatMap(Double.init))).cgImage,
+            let sharp = ImageRenderer(content: page(value(4).flatMap(Double.init)))
+            sharp.scale = 2
+            guard let image = sharp.cgImage,
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
             try? png.write(to: URL(fileURLWithPath: target))
             print("drew \(o.model.marks.count) marks, \(o.model.pins.count) cards, skipped \(skipped)")
+            exit(0)
+        case "--close-test":
+            // Presses every close button, in memory, and checks that nothing is left behind.
+            let o = Overlay(ax: AXReader(), stream: ScreenStream(), hidden: true), b = CGDisplayBounds(CGMainDisplayID()), m = o.model
+            func left() -> String { "\(m.marks.count) marks, \(m.pins.count) cards, \(m.sketches.count) sketches, diagram \(m.board != nil)" }
+            o.board("Test", in: b, on: b, nil); o.flow(["One", "Two", "Three"], .tree); o.card(.right, ["Notes", "A point"], in: b); o.endSketch()
+            print("diagram:", left(), "| X inside the card and on screen:", m.board.map { $0.area.contains(Overlay.corner($0.area)) && b.contains($0.area) } ?? false)
+            if let id = m.board?.id { o.remove(id) }
+            print("after X:", left())
+            o.sketch("Test", in: b, on: b, nil); o.add(.oval, at: o.place(CGRect(x: 50, y: 50, width: 300, height: 300), ScreenMap(app: "", window: "", display: b, size: b.size, elements: [])), anchor: nil, text: ""); o.endSketch()
+            print("sketch: ", left())
+            if let id = m.sketches.first?.id { o.remove(id) }
+            print("after X:", left())
+            o.card(.right, ["Notes", "A point"], in: b)
+            print("card:   ", left())
+            if let id = m.pins.values.first?.id { o.remove(id) }
+            print("after X:", left())
             exit(0)
         case "--say-test":
             // Two replies and a late drawing, kept in memory. Prints what a person would see and when.

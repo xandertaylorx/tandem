@@ -22,24 +22,13 @@ struct Mark: Identifiable, Equatable {
     /// The control this drawing belongs to. It follows the control as the page scrolls.
     var anchor: Int?
     var hidden = false
-    var width = 4.0
-    /// The sketch it is part of.
+    var width = 3.0
+    /// The sketch or diagram it is part of.
     var sketch: UUID?
+    var tone = Tone()
 }
 
-/// A card that stays put until it is changed, such as a scoreboard.
-struct Pin: Equatable { var place: PinPlace; var text: String; var points: [String] = []; var color: RGB; var area: CGRect; var until: Date?; var background: RGB? }
 struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect; var color: RGB; var background: RGB? }
-
-struct Board: Equatable {
-    var title: String
-    var area: CGRect
-    /// Below the title and inside the edges.
-    var inside: CGRect { let k = Words.scale(area.width * 1.1); return CGRect(x: area.minX + 34 * k, y: area.minY + 76 * k, width: area.width - 68 * k, height: area.height - 106 * k) }
-}
-
-/// A picture made of many drawings that belong together. `paper` puts a sheet behind it.
-struct Sketch: Identifiable, Equatable { let id = UUID(); var name: String; var rect: CGRect; var paper: Bool }
 
 struct NumberTag: Identifiable { let id: Int; let point: CGPoint }
 
@@ -68,7 +57,7 @@ final class Overlay {
     private let ax: AXReader
     private var follow: Timer?
     private var hidePointer: Task<Void, Never>?
-    private var pen = RGB(name: "red")!
+    private var pen = Palette.clay
     private var paper: RGB?
     private var hideBig: Task<Void, Never>?
     private let stream: ScreenStream
@@ -83,7 +72,7 @@ final class Overlay {
     var panelFrame: () -> CGRect? = { nil }
     private var waiting: [(text: String, stays: Bool)] = []
     private var talking: Task<Void, Never>?
-    var width = 4.0
+    var width = 3.0
 
     /// `hidden` keeps everything in memory, for drawing to a file.
     init(ax: AXReader, stream: ScreenStream, hidden: Bool = false) {
@@ -184,18 +173,19 @@ final class Overlay {
         if let subject { out.append(subject) }
         if let panel = panelFrame() { out.append(panel) }
         for p in [model.pointer, CGEvent(source: nil)?.location].compactMap({ $0 }) { out.append(CGRect(x: p.x - 6, y: p.y - 6, width: 30, height: 32)) }
-        if let b = model.board { out.append(CGRect(x: b.area.minX, y: b.area.minY, width: b.area.width * 0.5, height: b.inside.minY - b.area.minY)) }
-        out += model.sketches.map(\.rect)
-        return out + model.pins.values.map { PinView.room($0, onBoard: $0.area == model.board?.area) }
+        if let b = model.board { out.append(b.area) }
+        return out + model.sketches.map(\.rect) + model.pins.values.map(\.rect)
     }
 
     func spot(for size: CGSize, on bounds: CGRect, _ clutter: Clutter?, current: CGRect? = nil) -> CGPoint {
-        // On a sheet, the reply is part of the drawing.
-        let sheet = model.board.map(\.area).flatMap { $0.width > size.width * 1.5 && $0.height > size.height * 3 ? $0.insetBy(dx: 10, dy: 10) : nil }
-        let area = sheet ?? NSScreen.screens.map { Displays.flip($0.visibleFrame) }.first { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? bounds
+        let area = visible(bounds)
         // With nothing pointed at, the panel is where the person was just looking.
         let near = subject ?? panelFrame() ?? CGRect(x: area.midX, y: area.minY, width: 0, height: 0)
-        return Layout.settle(size, near: near, in: area, solid: solid(), controls: model.board == nil ? controls : [], clutter: clutter, current: current).origin
+        return Layout.settle(size, near: near, in: area, solid: solid(), controls: controls, clutter: clutter, current: current).origin
+    }
+
+    private func visible(_ bounds: CGRect) -> CGRect {
+        NSScreen.screens.map { Displays.flip($0.visibleFrame) }.first { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? bounds
     }
 
     /// Paper of Tandem's own, which hides whatever the picture shows there.
@@ -220,12 +210,11 @@ final class Overlay {
 
     func sketch(_ name: String, in window: CGRect, on bounds: CGRect, _ clutter: Clutter?) {
         endSketch()
-        let sheet = model.board?.inside
-        let area = sheet ?? NSScreen.screens.map { Displays.flip($0.visibleFrame) }.first { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? bounds
-        let near = subject ?? model.sketches.last?.rect ?? CGRect(x: (sheet ?? window).midX, y: (sheet ?? window).midY, width: 0, height: 0)
+        let area = visible(bounds)
+        let near = subject ?? model.sketches.last?.rect ?? CGRect(x: window.midX, y: window.midY, width: 0, height: 0)
         // The reply can move out of the way; the picture gets first choice.
         let found = Layout.canvas(near: near, in: area, solid: solid(), clutter: clutter)
-        let s = Sketch(name: name, rect: found.rect, paper: found.paper && sheet == nil)
+        let s = Sketch(name: name, rect: found.rect, paper: found.paper)
         canvas = s
         model.sketches.append(s)
         reseat(s.rect)
@@ -233,6 +222,7 @@ final class Overlay {
 
     /// Where a point of the drawing goes: on the sketch if there is one, otherwise straight onto the screen.
     func place(_ p: CGPoint, _ map: ScreenMap) -> CGPoint {
+        if canvas == nil, let b = openBoard { return CGPoint(x: b.zero.x + p.x * b.unit, y: b.zero.y + p.y * b.unit) }
         guard let c = canvas else { return map.toScreen(p) }
         let r = c.rect.insetBy(dx: c.rect.width * 0.07, dy: c.rect.height * 0.07)
         return CGPoint(x: r.minX + p.x * r.width / 400, y: r.minY + p.y * r.height / 400)
@@ -243,13 +233,24 @@ final class Overlay {
         return CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
     }
 
-    var sketching: Bool { canvas != nil }
+    var sketching: Bool { canvas != nil || openBoard != nil }
+
+    /// The diagram being drawn. Until it is finished, points are measured on it.
+    private var openBoard: Board? { drawingBoard ? model.board : nil }
+    private var drawingBoard = false
 
     /// Tidies up: a picture that ran over its edges, or huddles in a corner, is fitted to its canvas.
     /// Returns false if nothing was drawn on it.
     @discardableResult func endSketch() -> Bool {
-        guard let c = canvas else { return true }
+        guard let c = canvas else { return endBoard() }
         canvas = nil
+        defer {
+            // A margin, so the picture never touches the edge of its paper or the close button.
+            if let i = model.sketches.firstIndex(where: { $0.id == c.id }) {
+                let r = c.rect.insetBy(dx: -14, dy: -14)
+                model.sketches[i].rect = CGRect(x: r.minX, y: r.minY - 14, width: r.width, height: r.height + 14)
+            }
+        }
         let mine = model.marks.indices.filter { model.marks[$0].sketch == c.id }
         guard let first = mine.first else { model.sketches.removeAll { $0.id == c.id }; return false }
         let all = mine.dropFirst().reduce(model.marks[first].rect) { $0.union(model.marks[$1].rect) }
@@ -281,6 +282,38 @@ final class Overlay {
         }
     }
 
+    /// Looks at what is behind some words, to choose how they are shown.
+    private func tone(_ r: CGRect, _ clutter: Clutter?) -> Tone {
+        Tone(light: suits(dark: r, clutter), bare: clutter.map { $0.share(r.insetBy(dx: -3, dy: -3)) < 0.02 && abs($0.light(r) - 0.5) > 0.22 } ?? false)
+    }
+
+    /// Chooses how everything is shown from one picture of the screen. Only the previews need this.
+    func suit(all clutter: Clutter?) {
+        for i in model.marks.indices { let m = model.marks[i]; model.marks[i].tone = tone(m.label.map { $0.offsetBy(dx: m.rect.minX, dy: m.rect.minY) } ?? m.rect, clutter) }
+        for (name, pin) in model.pins { model.pins[name]?.tone = tone(pin.rect, clutter) }
+    }
+
+    private func suit(mark id: UUID) {
+        guard let m = model.marks.first(where: { $0.id == id }) else { return }
+        let screen = Displays.holding(m.rect.width > 0 ? m.rect : m.rect.insetBy(dx: -1, dy: -1)), all = CGDisplayBounds(screen)
+        func spot(_ m: Mark) -> CGRect { m.label.map { $0.offsetBy(dx: m.rect.minX, dy: m.rect.minY) } ?? m.rect.offsetBy(dx: 0, dy: -30) }
+        if let i = model.marks.firstIndex(where: { $0.id == id }) { model.marks[i].tone = tone(spot(m), nil) }
+        Task {
+            guard let clutter = await look(at: screen, all), let i = model.marks.firstIndex(where: { $0.id == id }) else { return }
+            model.marks[i].tone = tone(spot(model.marks[i]), clutter)
+        }
+    }
+
+    private func suit(pin name: String) {
+        guard let p = model.pins[name] else { return }
+        let screen = Displays.holding(p.rect), all = CGDisplayBounds(screen)
+        model.pins[name]?.tone = tone(p.rect, nil)
+        Task {
+            guard let clutter = await look(at: screen, all), let now = model.pins[name] else { return }
+            model.pins[name]?.tone = tone(now.rect, clutter)
+        }
+    }
+
     // MARK: Drawing
 
     func add(_ kind: MarkKind, at rect: CGRect, anchor: Int?, text: String, seen: CFAbsoluteTime? = nil) {
@@ -288,17 +321,19 @@ final class Overlay {
         if kind == .note, let anchor, let i = model.marks.lastIndex(where: { $0.anchor == anchor && $0.text.isEmpty }) {
             model.marks[i].text = text
             model.marks[i].label = room(for: model.marks[i])
+            suit(mark: model.marks[i].id)
             return
         }
         // Each person or control wears one badge at a time.
         if kind == .tag, let anchor { model.marks.removeAll { $0.kind == .tag && $0.anchor == anchor } }
         var mark = Mark(kind: kind, rect: rect, text: text, color: pen, background: paper, anchor: anchor, width: width)
         mark.scale = Words.scale(bounds(rect).width)
-        mark.sketch = canvas?.id
+        mark.sketch = canvas?.id ?? openBoard?.id
         if let canvas { mark.width *= canvas.rect.width / 400 }
         if !text.isEmpty, ![.tag, .oval, .rect].contains(kind) { mark.label = room(for: mark) }
         model.marks.append(mark)
-        if canvas != nil { return }
+        if mark.sketch != nil { return }
+        if !text.isEmpty { suit(mark: mark.id) }
         reseat(rect)
         startFollowing()
         guard let i = model.marks.indices.last, isFree(model.marks[i]), stream.running else { return }
@@ -333,7 +368,7 @@ final class Overlay {
 
     private func room(for m: Mark) -> CGRect {
         let size = Words.size(m.text, m.kind == .write ? .write : .note, m.scale), r = m.rect, screen = bounds(r)
-        let area = m.kind == .write || m.kind == .note ? model.board.map { b in b.area.contains(r.origin) ? b.inside.insetBy(dx: -14, dy: -14) : screen } ?? screen : screen
+        let area = m.kind == .write || m.kind == .note ? m.sketch == nil ? screen : model.board.map { $0.inside.insetBy(dx: -14, dy: -14) } ?? screen : screen
         let wanted: CGPoint
         switch m.kind {
         case .write, .note: wanted = m.anchor == nil ? r.origin : CGPoint(x: r.minX, y: r.maxY + 8)
@@ -346,72 +381,163 @@ final class Overlay {
         return Layout.place(size, at: wanted, in: area, avoiding: taken(except: m.id) + own).offsetBy(dx: -r.minX, dy: -r.minY)
     }
 
-    /// A sheet to draw on. A new one starts clean.
-    func board(_ title: String, in area: CGRect) {
-        clear()
-        model.board = Board(title: title, area: area)
-        pen = RGB(hex: 0x2563EB)
-        paper = nil
+    private var steps: (names: [String], kind: Steps)?
+    private var boardClutter: Clutter?
+    private var boardNear = CGRect.zero
+
+    /// A small figure beside what is being talked about. A new one starts clean.
+    func board(_ title: String, in window: CGRect) async {
+        let screen = Displays.holding(window), bounds = CGDisplayBounds(screen)
+        board(title, in: window, on: bounds, await look(at: screen, bounds))
     }
 
-    private var steps: (names: [String], cycle: Bool)?
+    func board(_ title: String, in window: CGRect, on bounds: CGRect, _ clutter: Clutter?) {
+        let near = subject ?? CGRect(x: window.midX, y: window.midY, width: 0, height: 0)
+        clear()
+        boardClutter = clutter
+        boardNear = near
+        let k = Words.scale(bounds.width)
+        var b = Board(title: title, area: .zero, inside: .zero, scale: k)
+        b.unit = 0.9 * k
+        model.board = b
+        drawingBoard = true
+        pen = Palette.clay
+        paper = nil
+        fit(CGSize(width: Board.units.width * b.unit, height: Board.units.height * b.unit), on: bounds)
+        // Dark paper on a dark screen, so it does not glare.
+        model.board?.dark = !suits(dark: model.board!.area, clutter)
+        subject = model.board?.area
+    }
 
-    /// Steps with arrows between them. The app decides where everything goes.
-    func flow(_ names: [String], cycle: Bool, in area: CGRect) {
-        if model.board == nil { board("", in: area) }
+    /// Gives the figure room for a drawing of this size, moving it as little as possible.
+    private func fit(_ content: CGSize, on bounds: CGRect) {
+        guard var b = model.board else { return }
+        let size = b.size(content)
+        // Everything else on the screen, but not this figure's own parts, or it would run away from itself.
+        let own = Set(model.marks.filter { $0.sketch == b.id }.map(\.id)), kept = model.marks
+        model.marks.removeAll { own.contains($0.id) }
+        model.board = nil
+        subject = nil
+        let others = solid().filter { $0 != boardNear }
+        model.marks = kept
+        b.area = Layout.settle(size, near: boardNear, in: visible(bounds), solid: others + (boardNear.width > 0 ? [boardNear] : []),
+                               clutter: boardClutter, current: b.area.width > 0 ? CGRect(origin: b.area.origin, size: size) : nil, tidy: 3)
+        b.inside = CGRect(x: b.area.midX - content.width / 2, y: b.area.minY + b.top, width: content.width, height: content.height)
+        b.zero = b.inside.origin
+        model.board = b
+        subject = b.area
+    }
+
+    /// Trims the paper to what was drawn. Returns false if there was nothing.
+    private func endBoard() -> Bool {
+        guard drawingBoard, var b = model.board else { return true }
+        drawingBoard = false
+        let mine = model.marks.filter { $0.sketch == b.id }
+        guard !mine.isEmpty else {
+            if b.notes.isEmpty { model.board = nil; return false }
+            fit(CGSize(width: 0, height: 0), on: self.bounds(b.area))
+            return true
+        }
+        defer { subject = model.board?.area; reseat() }
+        guard steps == nil else { return true }
+        let all = mine.map { m in m.label.map { m.rect.union($0.offsetBy(dx: m.rect.minX, dy: m.rect.minY)) } ?? m.rect }.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -4, dy: -4)
+        let size = b.size(all.size), room = visible(self.bounds(b.area)).insetBy(dx: 12, dy: 12)
+        b.area = CGRect(x: all.midX - size.width / 2, y: all.minY - b.top, width: size.width, height: size.height)
+        b.inside = all
+        let dx = max(0, room.minX - b.area.minX) - max(0, b.area.maxX - room.maxX), dy = max(0, room.minY - b.area.minY) - max(0, b.area.maxY - room.maxY)
+        b.area = b.area.offsetBy(dx: dx, dy: dy)
+        b.inside = b.inside.offsetBy(dx: dx, dy: dy)
+        for i in model.marks.indices where model.marks[i].sketch == b.id {
+            model.marks[i].rect = model.marks[i].rect.offsetBy(dx: dx, dy: dy)
+            model.marks[i].points = model.marks[i].points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+        }
+        model.board = b
+        return true
+    }
+
+    /// Steps with arrows between them. The app decides where everything goes. Needs a board.
+    func flow(_ names: [String], _ kind: Steps) {
+        guard let b = model.board else { return }
         model.marks.removeAll { $0.step != nil }
-        steps = (names, cycle)
-        defer { reseat() }
-        let k = Words.scale(bounds(area).width)
+        steps = (names, kind)
         for (i, name) in names.enumerated() {
             var m = Mark(kind: .rect, rect: .zero, text: name, color: pen)
             m.step = i
-            m.scale = k
+            m.scale = b.scale
+            m.sketch = b.id
             model.marks.append(m)
         }
-        for i in 0..<(cycle ? names.count : names.count - 1) {
-            var m = Mark(kind: nil, rect: .zero, color: RGB(hex: 0x6E6963), width: 4)
+        for i in 0..<(kind == .cycle ? names.count : names.count - 1) {
+            var m = Mark(kind: nil, rect: .zero, color: Palette.quiet, width: 1.8)
             m.step = 100 + i
-            m.pointed = true
+            m.pointed = kind != .tree
+            m.sketch = b.id
             model.marks.append(m)
         }
         fitSteps()
+        reseat()
     }
 
-    /// A card should not cover the drawing it explains, so on a board it goes to whichever side is free.
-    private func clearest(_ asked: PinPlace, _ lines: Int) -> PinPlace {
-        guard let b = model.board?.area, steps == nil, !model.marks.isEmpty else { return asked }
-        let k = Words.scale(b.width * 1.1), h = (70 + CGFloat(lines) * 32) * k
-        func spot(_ p: PinPlace) -> CGRect {
-            let n = p.rawValue, w = (p == .top || p == .bottom ? 560 : PinView.wide) * k
-            let x = n.hasSuffix("left") ? b.minX + 24 : n.hasSuffix("right") ? b.maxX - 24 - w : b.midX - w / 2
-            let y = n.hasPrefix("top") ? b.minY + 48 : n.hasPrefix("bottom") ? b.maxY - 24 - h : b.midY - h / 2
-            return CGRect(x: x, y: y, width: w, height: h)
-        }
-        func covered(_ p: PinPlace) -> CGFloat {
-            model.marks.reduce(0) { let i = $1.rect.intersection(spot(p)); return $0 + (i.isNull ? 0 : i.width * i.height) }
-        }
-        return ([asked] + [.right, .left, .bottomright, .bottomleft, .bottom]).min { covered($0) < covered($1) } ?? asked
-    }
-
-    /// Shares the board between the steps and any card beside them.
     private func fitSteps() {
-        guard let steps, var area = model.board?.inside else { return }
-        let k = Words.scale(area.width * 1.1), n = steps.names.count
-        for pin in model.pins.values where !pin.points.isEmpty {
-            let name = pin.place.rawValue
-            if name.hasSuffix("right") { area.size.width = min(area.width, model.board!.area.maxX - PinView.wide * k - 60 - area.minX) }
-            else if name.hasSuffix("left") { let x = model.board!.area.minX + PinView.wide * k + 60; area = CGRect(x: x, y: area.minY, width: area.maxX - x, height: area.height) }
-            else if name == "bottom" { area.size.height -= 60 + CGFloat(pin.points.count) * 34 * k }
-            else if name == "top" { let d = 60 + CGFloat(pin.points.count) * 34 * k; area = CGRect(x: area.minX, y: area.minY + d, width: area.width, height: area.height - d) }
+        guard let steps, let b = model.board else { return }
+        let k = b.scale, n = steps.names.count, screen = bounds(b.area)
+        let font = Words.serif(15 * k, .medium)
+        let words = steps.names.map { Words.room($0, font, within: 190 * k).width }.max() ?? 0
+        // Never narrower than the longest word, so words are not broken.
+        let longest = steps.names.flatMap { $0.split(separator: " ") }.map { Words.room(String($0), font, within: 900).width }.max() ?? 0
+        let w = max(longest + 28 * k, min(210 * k, max(112 * k, words + 28 * k))), h = 46 * k
+        var boxes: [CGRect]
+        if steps.kind == .tree {
+            let gap = 22 * k, each = max(longest + 26 * k, min(w, 130 * k)), across = n - 1 > 5 ? (n + 0) / 2 : n - 1
+            let wide = CGFloat(across) * (each + gap) - gap, rows = (n - 2) / across + 1
+            fit(CGSize(width: max(wide, w), height: 52 * k * CGFloat(rows + 1) + 48 * k + 14 * k * CGFloat(rows - 1)), on: screen)
+            let area = model.board!.inside
+            boxes = [CGRect(x: area.midX - w / 2, y: area.minY, width: w, height: 52 * k)] + (0..<n - 1).map { i in
+                let row = i / across, inRow = min(across, n - 1 - row * across), start = area.midX - (CGFloat(inRow) * (each + gap) - gap) / 2
+                return CGRect(x: start + CGFloat(i % across) * (each + gap), y: area.minY + 100 * k + CGFloat(row) * 66 * k, width: each, height: 52 * k)
+            }
+        } else if steps.kind == .cycle {
+            let across = min(w, 200 * k)
+            let size = CGSize(width: max(across * 3.4, (n > 5 ? 500 : 420) * k), height: (n > 5 ? 330 : n > 3 ? 270 : 210) * k)
+            fit(size, on: screen)
+            boxes = Layout.cycle(n, in: model.board!.inside, scale: k)
+            // Wide enough for the words, without leaving the sheet.
+            let area = model.board!.inside
+            boxes = boxes.map { b in
+                let wide = max(b.width, min(across, longest + 26 * k)), x = min(max(b.midX - wide / 2, area.minX), area.maxX - wide)
+                return CGRect(x: x, y: b.minY, width: wide, height: b.height)
+            }
+        } else if n < 4 || n > 9 {
+            let gap = 44 * k, each = max(longest + 26 * k, min(w, 150 * k)), lines = n > 9 ? 2 : 1, line = (n + lines - 1) / lines
+            fit(CGSize(width: CGFloat(line) * (each + gap) - gap, height: lines == 1 ? 56 * k : 180 * k), on: screen)
+            let area = model.board!.inside
+            boxes = lines == 1 ? (0..<n).map { CGRect(x: area.minX + CGFloat($0) * (each + gap), y: area.minY, width: each, height: 56 * k) } : Layout.flow(n, in: area, scale: k)
+        } else {
+            // A list of steps reads best going down, and takes less of the screen.
+            let gap = 24 * k
+            fit(CGSize(width: w, height: CGFloat(n) * (h + gap) - gap), on: screen)
+            let area = model.board!.inside
+            boxes = (0..<n).map { CGRect(x: area.minX, y: area.minY + CGFloat($0) * (h + gap), width: w, height: h) }
         }
-        let boxes = steps.cycle ? Layout.cycle(n, in: area, scale: k) : Layout.flow(n, in: area, scale: k)
+        let middle = CGPoint(x: model.board!.inside.midX, y: model.board!.inside.midY)
         for i in model.marks.indices {
             guard let s = model.marks[i].step else { continue }
             if s < 100 { model.marks[i].rect = boxes[s]; continue }
+            if steps.kind == .tree {
+                // Right angles from one shared line, like a family tree.
+                let top = boxes[0], under = boxes[s - 99], y = top.maxY + 24 * k
+                model.marks[i].points = [CGPoint(x: top.midX, y: top.maxY + 1), CGPoint(x: top.midX, y: y), CGPoint(x: under.midX, y: y), CGPoint(x: under.midX, y: under.minY - 1)]
+                model.marks[i].rect = CGRect(x: min(top.midX, under.midX), y: top.maxY, width: abs(top.midX - under.midX), height: under.minY - top.maxY)
+                continue
+            }
             let a = boxes[s - 100], b = boxes[(s - 99) % n]
-            let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY)), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY))
+            let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY), gap: 5), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY), gap: 5)
             model.marks[i].points = [from, to]
+            if steps.kind == .cycle {
+                // Bowed outwards, so the whole thing reads as going round.
+                let m = CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2), d = max(1, hypot(m.x - middle.x, m.y - middle.y)), out = hypot(from.x - to.x, from.y - to.y) * 0.2
+                model.marks[i].points = [from, CGPoint(x: m.x + (m.x - middle.x) / d * out, y: m.y + (m.y - middle.y) / d * out), to]
+            }
             model.marks[i].rect = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
         }
     }
@@ -433,9 +559,16 @@ final class Overlay {
     }
 
     func card(_ place: PinPlace, _ lines: [String], in area: CGRect) {
-        let place = clearest(place, lines.count)
-        model.pins["card \(place.rawValue)"] = Pin(place: place, text: lines[0], points: Array(lines.dropFirst()), color: pen, area: model.board?.area ?? area, background: paper)
-        fitSteps()
+        // With a diagram, the points go under it rather than somewhere else on the screen.
+        if model.board != nil {
+            model.board?.noteTitle = lines[0]
+            model.board?.notes = Array(lines.dropFirst())
+            if steps != nil { fitSteps() }
+            return
+        }
+        let name = "card \(place.rawValue)"
+        model.pins[name] = Pin(place: place, text: lines[0], points: Array(lines.dropFirst()), color: pen, area: area, background: paper)
+        suit(pin: name)
         reseat()
     }
 
@@ -444,7 +577,8 @@ final class Overlay {
         let a = snap(a), b = snap(b)
         let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY)), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY))
         let box = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
-        var m = Mark(kind: nil, rect: box, points: [from, to], text: text, color: pen, background: paper, width: max(3, width))
+        var m = Mark(kind: nil, rect: box, points: [from, to], text: text, color: pen, background: paper, width: openBoard == nil ? max(2.5, width) : 1.8)
+        m.sketch = openBoard?.id
         m.pointed = true
         m.scale = Words.scale(bounds(box).width)
         if !text.isEmpty {
@@ -459,7 +593,9 @@ final class Overlay {
     }
 
     func pin(_ name: String, _ place: PinPlace, _ text: String, in area: CGRect) {
-        model.pins[name] = text.isEmpty ? nil : Pin(place: place, text: text, color: pen, area: area, background: paper)
+        let id = model.pins[name]?.tone
+        model.pins[name] = text.isEmpty ? nil : Pin(place: place, text: text, color: pen, area: area, background: paper, tone: id ?? Tone())
+        if !text.isEmpty { suit(pin: name) }
         reseat()
     }
 
@@ -473,6 +609,7 @@ final class Overlay {
     func timer(_ seconds: Double, _ name: String, in area: CGRect) {
         let key = "timer \(name)", end = Date().addingTimeInterval(seconds)
         model.pins[key] = Pin(place: .topright, text: name, color: pen, area: area, until: end, background: paper)
+        suit(pin: key)
         Task {
             try? await Task.sleep(for: .seconds(seconds))
             // It may have been cleared or replaced since.
@@ -488,10 +625,10 @@ final class Overlay {
         let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
         var m = Mark(kind: nil, rect: box, points: points, color: pen, width: width)
         m.filled = filled
-        m.sketch = canvas?.id
+        m.sketch = canvas?.id ?? openBoard?.id
         if let canvas { m.width *= canvas.rect.width / 400 }
         model.marks.append(m)
-        if canvas == nil { reseat() }
+        if m.sketch == nil { reseat() }
     }
 
     /// A colour nobody has heard of leaves the pen as it was. It is not worth another turn.
@@ -519,8 +656,12 @@ final class Overlay {
         model.sketches = []
         canvas = nil
         steps = nil
+        drawingBoard = false
+        boardClutter = nil
+        pen = Palette.clay
+        paper = nil
         trackers = [:]
-        width = 4
+        width = 3
         model.big = nil
         model.pointer = nil
         model.hovered = nil
@@ -532,10 +673,12 @@ final class Overlay {
     func clearNumbers() { if !model.numbers.isEmpty { model.numbers = [] } }
     var isEmpty: Bool { model.marks.isEmpty && model.board == nil && model.pins.isEmpty }
 
-    private func remove(_ id: UUID) {
+    func remove(_ id: UUID) {
         if model.bubble?.id == id { talking?.cancel(); talking = nil; waiting = []; withAnimation(.easeOut(duration: 0.15)) { model.bubble = nil } }
         model.marks.removeAll { $0.id == id || $0.sketch == id }
         model.sketches.removeAll { $0.id == id }
+        for (name, pin) in model.pins where pin.id == id { model.pins[name] = nil }
+        if model.board?.id == id { model.board = nil; steps = nil; drawingBoard = false }
         model.hovered = nil
         setClickable(false)
     }
@@ -549,7 +692,7 @@ final class Overlay {
     }
 
     /// Not on a known control, and pointing at something rather than free-standing.
-    private func isFree(_ m: Mark) -> Bool { m.kind?.points == true && model.board == nil && m.sketch == nil && m.anchor.flatMap(ax.element) == nil }
+    private func isFree(_ m: Mark) -> Bool { m.kind?.points == true && m.sketch == nil && m.anchor.flatMap(ax.element) == nil }
     private var tracking = false
     /// Holds drawings to whatever they were drawn around, in apps that have no controls to follow.
     private func track() {
@@ -606,16 +749,17 @@ final class Overlay {
 
     /// Drawings let clicks through, except on the close button that appears on hover.
     func pointerMoved() {
-        guard !model.marks.isEmpty || model.bubble != nil, let p = CGEvent(source: nil)?.location else { return }
+        guard !model.marks.isEmpty || !model.sketches.isEmpty || !model.pins.isEmpty || model.board != nil || model.bubble != nil, let p = CGEvent(source: nil)?.location else { return }
         if let b = model.bubble, b.rect.insetBy(dx: -10, dy: -10).contains(p) {
             if model.hovered != b.id { model.hovered = b.id }
             setClickable(hypot(p.x - b.origin.x - 2, p.y - b.origin.y - 2) < 13)
             return
         }
-        // A sketch is one thing. Its parts are not removed one by one.
-        if let s = model.sketches.last(where: { $0.rect.insetBy(dx: -26, dy: -26).contains(p) }) {
-            if model.hovered != s.id { model.hovered = s.id }
-            setClickable(Self.closeButton(s.rect).insetBy(dx: -4, dy: -4).contains(p))
+        // A sketch, a diagram or a card is one thing. Its parts are not removed one by one.
+        if let (id, r) = closable.last(where: { $0.1.contains(p) }) {
+            let over = Self.corner(r).insetBy(dx: -7, dy: -7).contains(p)
+            if model.hovered != (over ? id : nil) { model.hovered = over ? id : nil }
+            setClickable(over)
             return
         }
         let hit = model.marks.last { !$0.hidden && $0.sketch == nil && $0.rect.insetBy(dx: -26, dy: -26).contains(p) }
@@ -623,11 +767,18 @@ final class Overlay {
         setClickable(hit.map { Self.closeButton($0.rect).insetBy(dx: -4, dy: -4).contains(p) } ?? false)
     }
 
+    private var closable: [(UUID, CGRect)] {
+        model.pins.values.map { ($0.id, $0.rect) } + (model.board.map { [($0.id, $0.area)] } ?? []) + model.sketches.map { ($0.id, $0.rect) }
+    }
+
+    /// Where the close button of a card, a sketch or a diagram is.
+    static func corner(_ r: CGRect) -> CGRect { CGRect(x: r.maxX - 32, y: r.minY + 10, width: 22, height: 22) }
+
     private func setClickable(_ on: Bool) {
         for w in windows where w.ignoresMouseEvents == on { w.ignoresMouseEvents = !on }
     }
 
-    static func closeButton(_ r: CGRect) -> CGRect { CGRect(x: r.minX - 24, y: r.minY - 24, width: 20, height: 20) }
+    static func closeButton(_ r: CGRect) -> CGRect { CGRect(x: max(6, r.minX - 26), y: max(6, r.minY - 26), width: 22, height: 22) }
 
     // MARK: Pointer
 
@@ -657,6 +808,11 @@ struct OverlayView: View {
     private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
     private func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -origin.x, dy: -origin.y) }
 
+    private func close(_ id: UUID, _ r: CGRect, _ ink: RGB) -> some View {
+        let b = local(Overlay.corner(r))
+        return CloseButton(ink: ink, hovered: model.hovered == id) { remove(id) }.position(x: b.midX, y: b.midY)
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
@@ -667,27 +823,25 @@ struct OverlayView: View {
             ForEach(model.sketches) { s in
                 if s.paper, here(s.rect) {
                     let r = local(s.rect)
-                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(RGB(hex: 0xFDFCFB))).shadow(color: .black.opacity(0.24), radius: 18, y: 7)
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.black.opacity(0.08)))
-                        .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).transition(.opacity)
+                    Paper(color: Palette.ivory, radius: 20).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).transition(.opacity)
                 }
             }
             ForEach(model.marks.filter { !$0.hidden }) { m in
                 MarkView(mark: m, rect: local(m.rect), points: m.points.map(local), bounds: size,
-                         onBoard: m.sketch != nil || model.board.map { $0.area.intersects(m.rect.insetBy(dx: -1, dy: -1)) } ?? false, animate: animate)
+                         place: m.sketch == nil ? .screen : m.sketch == model.board?.id ? .board(dark: model.board!.dark) : .sketch, animate: animate)
             }
-            ForEach(model.marks.filter { !$0.hidden }.map { ($0.id, $0.rect) } + model.sketches.map { ($0.id, $0.rect) }, id: \.0) { id, rect in
-                if model.hovered == id {
-                    let b = local(Overlay.closeButton(rect))
-                    Button { remove(id) } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 18))
-                            .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.8))
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Remove drawing").position(x: b.midX, y: b.midY)
-                }
+            ForEach(model.marks.filter { !$0.hidden && $0.sketch == nil && $0.id == model.hovered }) { m in
+                let b = local(Overlay.closeButton(m.rect))
+                CloseButton(ink: Palette.ivory, hovered: true, label: "Remove drawing") { remove(m.id) }
+                    .background(Color(Palette.night), in: Circle()).position(x: b.midX, y: b.midY)
             }
+            ForEach(model.sketches) { s in if here(s.rect) { close(s.id, s.rect, Palette.ink) } }
+            if let b = model.board, here(b.area) { close(b.id, b.area, b.ink) }
             ForEach(model.pins.sorted { $0.key < $1.key }, id: \.key) { _, pin in
-                if here(pin.area) { PinView(pin: pin, area: local(pin.area), onBoard: pin.area == model.board?.area) }
+                if here(pin.rect) {
+                    PinView(pin: pin, rect: local(pin.rect)).transition(.opacity)
+                    close(pin.id, pin.rect, Palette.ivory.readable(on: pin.background ?? pin.tone.plate))
+                }
             }
             if let big = model.big, here(big.area) {
                 BigView(text: big.text, area: local(big.area), animate: animate,
@@ -721,7 +875,7 @@ struct OverlayView: View {
             }
             if let p = model.pointer {
                 let q = local(p)
-                PointerView().position(x: q.x + 9, y: q.y + 11)
+                PointerView().position(x: q.x + 18, y: q.y + 18)
                     .animation(model.travel > 0 && animate ? .easeInOut(duration: model.travel) : nil, value: model.pointer)
                     .transition(.opacity)
             }
@@ -734,85 +888,6 @@ struct OverlayView: View {
     }
 }
 
-enum Palette { static let accent = Color(nsColor: Look.tone(0xD97757)) }
-
-/// Cards drawn over live video need to read against anything.
-struct PinView: View {
-    let pin: Pin
-    let area: CGRect
-    var onBoard = false
-    static let wide: CGFloat = 330
-
-    /// About how much of the screen a card takes up.
-    static func room(_ pin: Pin, onBoard: Bool) -> CGRect {
-        let k = onBoard ? Words.scale(pin.area.width * 1.1) : 1, n = pin.place.rawValue, a = pin.area
-        let w = (pin.points.isEmpty ? 60 + CGFloat(pin.text.count + (pin.until == nil ? 0 : 5)) * 15 : pin.place == .top || pin.place == .bottom ? 560 : wide) * k
-        let h = pin.points.isEmpty ? 54 : (76 + CGFloat(pin.points.reduce(0) { $0 + 1 + $1.count / 34 }) * 32) * k
-        return CGRect(x: n.hasSuffix("left") ? a.minX + 24 : n.hasSuffix("right") ? a.maxX - 24 - w : a.midX - w / 2,
-                      y: n.hasPrefix("top") ? a.minY + 48 : n.hasPrefix("bottom") ? a.maxY - 24 - h : a.midY - h / 2, width: w, height: h)
-    }
-    private var alignment: Alignment {
-        switch pin.place {
-        case .top: return .top
-        case .bottom: return .bottom
-        case .left: return .leading
-        case .right: return .trailing
-        case .topleft: return .topLeading
-        case .topright: return .topTrailing
-        case .bottomleft: return .bottomLeading
-        case .bottomright: return .bottomTrailing
-        }
-    }
-    private var back: RGB { pin.background ?? (onBoard ? RGB(hex: 0xF1EEEA) : .plate) }
-    var body: some View {
-        if pin.points.isEmpty { chip } else { list }
-    }
-
-    private var list: some View {
-        let k = onBoard ? Words.scale(area.width * 1.1) : 1, across = pin.place == .top || pin.place == .bottom
-        let width = min((across ? 560 : Self.wide) * k, area.width - 48), accent = pin.color.contrast(back) >= 3 ? pin.color : back.contrast(.paper) > 4 ? .paper : .ink
-        return VStack(alignment: .leading, spacing: 11) {
-            Text(pin.text).font(.system(size: 20 * k, weight: .bold)).foregroundStyle(Color(RGB.paper.readable(on: back)))
-            ForEach(Array(pin.points.enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Circle().fill(Color(accent)).frame(width: 7, height: 7).offset(y: -2)
-                    Text(line).font(.system(size: 16 * k)).lineSpacing(3).foregroundStyle(Color(RGB.paper.readable(on: back)))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .padding(.horizontal, 22).padding(.vertical, 18).frame(width: width, alignment: .leading)
-        .background(Color(back).opacity(0.95), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.14)))
-        .compositingGroup().shadow(color: .black.opacity(onBoard ? 0 : 0.32), radius: 14, y: 5)
-        .padding(24).padding(.top, pin.place.rawValue.hasPrefix("top") ? 24 : 0)
-        .frame(width: area.width, height: area.height, alignment: alignment)
-        .offset(x: area.minX, y: area.minY)
-    }
-
-    private var chip: some View {
-        Group {
-            if let end = pin.until {
-                HStack(spacing: 12) {
-                    if !pin.text.isEmpty { Text(pin.text) }
-                    Text(timerInterval: min(Date(), end)...end, countsDown: true)
-                }
-            } else { Text(pin.text) }
-        }
-            .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().multilineTextAlignment(.center)
-            .foregroundStyle(Color(pin.background.map { pin.color.readable(on: $0) } ?? .paper)).contentTransition(.numericText())
-            .padding(.horizontal, 20).padding(.vertical, 11)
-            .background(Color(back).opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
-            .frame(maxWidth: max(120, area.width - 48), alignment: .center)
-            .fixedSize()
-            .padding(24).padding(.top, pin.place.rawValue.hasPrefix("top") ? 24 : 0)
-            .frame(width: area.width, height: area.height, alignment: alignment)
-            .offset(x: area.minX, y: area.minY)
-            .animation(.snappy, value: pin.text)
-    }
-}
-
 struct BigView: View {
     let text: String
     let area: CGRect
@@ -821,8 +896,8 @@ struct BigView: View {
     let background: RGB?
     @State private var shown = false
     var body: some View {
-        let size = min(150, max(44, area.width / CGFloat(max(4, text.count)) * 1.25))
-        Text(text).font(.system(size: size, weight: .heavy, design: .rounded)).foregroundStyle(Color(background.map { color.readable(on: $0) } ?? .paper))
+        let size = min(120, max(40, area.width / CGFloat(max(4, text.count)) * 1.25))
+        Text(text).font(Font(Words.serif(size, .semibold))).foregroundStyle(Color(background.map { color.readable(on: $0) } ?? .paper))
             .padding(background == nil ? 0 : 18)
             .background(background.map { Color($0) } ?? .clear, in: RoundedRectangle(cornerRadius: 18))
             .shadow(color: .black.opacity(0.55), radius: 3, y: 2).shadow(color: .black.opacity(0.4), radius: 18)
@@ -836,182 +911,9 @@ struct BigView: View {
 
 struct PointerView: View {
     var body: some View {
-        Image(systemName: "cursorarrow").font(.system(size: 24, weight: .bold))
-            .foregroundStyle(Palette.accent)
-            .shadow(color: .black, radius: 0.5).shadow(color: .black.opacity(0.5), radius: 3, y: 1)
-    }
-}
-
-extension Color { init(_ c: RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) } }
-
-/// How words are set in drawings, and how much room they take.
-enum Words {
-    enum Style { case write, note }
-    static let pad = CGSize(width: 13, height: 8)
-    /// Words grow a little on big displays, which are used from further away.
-    static func scale(_ width: CGFloat) -> CGFloat { min(1.6, max(1, width / 1350)) }
-    static func font(_ s: Style, _ k: CGFloat) -> NSFont { .systemFont(ofSize: (s == .write ? 22 : 16) * k, weight: .semibold) }
-    static func size(_ text: String, _ s: Style, _ k: CGFloat) -> CGSize {
-        // Short lines are quicker to read, so long text wraps into a block instead of a strip.
-        let widest: CGFloat = (s == .write ? 440 : 300) * k
-        let r = (text as NSString).boundingRect(with: CGSize(width: widest, height: 2000), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                                attributes: [.font: font(s, k)])
-        return CGSize(width: ceil(r.width) + pad.width * 2 + 2, height: ceil(r.height) + pad.height * 2)
-    }
-}
-
-struct BoardView: View {
-    let board: Board
-    let area: CGRect
-    var body: some View {
-        let k = Words.scale(area.width * 1.1)
-        return RoundedRectangle(cornerRadius: 22).fill(Color(RGB(hex: 0xFDFCFB))).shadow(color: .black.opacity(0.35), radius: 26, y: 10)
-            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.black.opacity(0.1)))
-            .overlay(alignment: .topLeading) {
-                Text(board.title).font(.system(size: 30 * k, weight: .bold)).foregroundStyle(Color(RGB.ink)).lineLimit(1).minimumScaleFactor(0.5)
-                    .padding(.horizontal, 34 * k).padding(.top, 24 * k)
-            }
-            .frame(width: area.width, height: area.height).offset(x: area.minX, y: area.minY)
-    }
-}
-
-struct MarkView: View {
-    let mark: Mark
-    let rect: CGRect
-    let points: [CGPoint]
-    let bounds: CGSize
-    let onBoard: Bool
-    let animate: Bool
-    @State private var progress: CGFloat
-
-    init(mark: Mark, rect: CGRect, points: [CGPoint], bounds: CGSize, onBoard: Bool, animate: Bool) {
-        self.mark = mark; self.rect = rect; self.points = points; self.bounds = bounds; self.onBoard = onBoard; self.animate = animate
-        _progress = State(initialValue: animate ? 0 : 1)
-    }
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            switch mark.kind {
-            case .circle: ink(Ring(rect: rect.insetBy(dx: -11, dy: -9)))
-            case .box: ink(Path(roundedRect: rect.insetBy(dx: -7, dy: -7), cornerRadius: 9))
-            case .underline: ink(Path { p in
-                p.move(to: CGPoint(x: rect.minX, y: rect.maxY + 5))
-                p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY + 5))
-            })
-            case .highlight:
-                RoundedRectangle(cornerRadius: 5).fill(Color(mark.color).opacity(0.32))
-                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color(mark.color).opacity(0.8), lineWidth: 1.5))
-                    .frame(width: rect.width + 10, height: rect.height + 8).position(x: rect.midX, y: rect.midY).opacity(Double(progress))
-            case .arrow:
-                let e = Arrow.ends(rect, in: CGRect(origin: .zero, size: bounds))
-                ink(Arrow(tip: e.tip, tail: e.tail, bent: true))
-            case .oval: solid(Ellipse())
-            case .rect: solid(RoundedRectangle(cornerRadius: min(16, rect.height / 4)))
-            case .tag:
-                Text(mark.text).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color(RGB.paper.readable(on: mark.color))).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 14).padding(.vertical, 6).background(Color(mark.color), in: Capsule())
-                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                    .position(x: rect.midX, y: max(24, rect.minY - (mark.anchor == nil ? 0 : rect.height * 0.35) - 22))
-            case .note, .write: EmptyView()
-            case nil:
-                if mark.filled { 
-                    let shape = Smooth(points: points, closed: true)
-                    // A hint of an edge, so white on white still shows.
-                    shape.fill(Color(mark.color)).overlay(shape.stroke(.black.opacity(mark.sketch == nil ? 0 : 0.12), lineWidth: 1.5)).opacity(Double(progress))
-                }
-                else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bent: false)) }
-                else { ink(Smooth(points: points)) }
-            }
-            words
-        }
-        .onAppear { if animate { withAnimation(.easeOut(duration: mark.kind == nil && !mark.filled ? min(0.6, 0.15 + Double(points.count) * 0.015) : 0.25)) { progress = 1 } } }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// A dark edge outside the colour keeps a line visible on any background.
-    private func ink<S: Shape>(_ s: S) -> some View {
-        let shape = s.trim(from: 0, to: progress)
-        return ZStack {
-            if !onBoard { shape.stroke(.black.opacity(0.45), style: StrokeStyle(lineWidth: mark.width + 3, lineCap: .round, lineJoin: .round)) }
-            // White or pale yellow would vanish on a white sheet.
-            shape.stroke(Color(onBoard && mark.color.contrast(.paper) < 1.3 ? RGB(hex: 0x6E6963) : mark.color), style: StrokeStyle(lineWidth: mark.width, lineCap: .round, lineJoin: .round))
-        }
-    }
-
-    private func solid<S: InsettableShape>(_ s: S) -> some View {
-        s.fill(Color(mark.color)).overlay(s.strokeBorder(.black.opacity(0.12), lineWidth: 1.5))
-            .overlay {
-                Text(mark.text).font(.system(size: 20 * mark.scale, weight: .semibold)).foregroundStyle(Color(RGB.paper.readable(on: mark.color)))
-                    .multilineTextAlignment(.center).minimumScaleFactor(0.55).padding(.horizontal, mark.kind == .oval ? rect.width * 0.12 : 10).padding(.vertical, 6)
-            }
-            .frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY).opacity(Double(progress))
-    }
-
-    /// Always on something plain, in a colour that can be read against it.
-    @ViewBuilder private var words: some View {
-        if let l = mark.label, !mark.text.isEmpty {
-            let bare = onBoard && mark.background == nil, back = mark.background ?? (onBoard ? RGB.paper : .plate)
-            let color = mark.background == nil ? (onBoard ? RGB.ink : .paper) : mark.color.readable(on: back)
-            Text(mark.text).font(Font(Words.font(mark.kind == .write ? .write : .note, mark.scale))).foregroundStyle(Color(color))
-                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Words.pad.width).padding(.vertical, Words.pad.height)
-                .frame(width: l.width, height: l.height, alignment: .leading)
-                .background(Color(back).opacity(bare ? 0 : 0.95), in: RoundedRectangle(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color(mark.color), lineWidth: bare ? 0 : 2))
-                .shadow(color: .black.opacity(bare ? 0 : 0.3), radius: 7, y: 2)
-                .offset(x: rect.minX + l.minX, y: rect.minY + l.minY).opacity(Double(progress))
-        }
-    }
-}
-
-/// A curve through the points. Two points, or a sharp zigzag of a few, stay straight.
-struct Smooth: Shape {
-    let points: [CGPoint]
-    var closed = false
-    func path(in _: CGRect) -> Path {
-        Path { p in
-            guard let first = points.first else { return }
-            p.move(to: first)
-            guard points.count > 4 else { p.addLines(points); if closed { p.closeSubpath() }; return }
-            let n = points.count
-            for i in 0..<(closed ? n : n - 1) {
-                let a = closed ? points[(i + n - 1) % n] : points[max(i - 1, 0)], b = points[i]
-                let c = points[(i + 1) % n], d = closed ? points[(i + 2) % n] : points[min(i + 2, n - 1)]
-                p.addCurve(to: c, control1: CGPoint(x: b.x + (c.x - a.x) / 6, y: b.y + (c.y - a.y) / 6),
-                           control2: CGPoint(x: c.x - (d.x - b.x) / 6, y: c.y - (d.y - b.y) / 6))
-            }
-        }
-    }
-}
-
-/// Goes round once. Long, thin things get rounded ends, so the ring hugs a row or a sentence.
-struct Ring: Shape {
-    let rect: CGRect
-    func path(in _: CGRect) -> Path {
-        if rect.width > rect.height * 2.4 { return Path(roundedRect: rect, cornerRadius: rect.height / 2) }
-        return Path(ellipseIn: rect.insetBy(dx: -rect.width * 0.09, dy: -rect.height * 0.11))
-    }
-}
-
-struct Arrow: Shape {
-    let tip: CGPoint, tail: CGPoint, bent: Bool
-
-    /// Comes in from the side with more room.
-    static func ends(_ r: CGRect, in area: CGRect) -> (tip: CGPoint, tail: CGPoint) {
-        let left = r.midX > area.midX, up = r.minY > area.minY + 130
-        let tip = CGPoint(x: left ? r.minX - 8 : r.maxX + 8, y: r.midY)
-        return (tip, CGPoint(x: tip.x + (left ? -96 : 96), y: tip.y + (up ? -58 : 58)))
-    }
-
-    func path(in _: CGRect) -> Path {
-        Path { p in
-            let bend = bent ? CGPoint(x: (tip.x + tail.x) / 2, y: tip.y) : CGPoint(x: (tip.x + tail.x) / 2, y: (tip.y + tail.y) / 2)
-            p.move(to: tail)
-            p.addQuadCurve(to: tip, control: bend)
-            let a = atan2(tip.y - bend.y, tip.x - bend.x)
-            p.move(to: CGPoint(x: tip.x + cos(a + 2.55) * 18, y: tip.y + sin(a + 2.55) * 18))
-            p.addLine(to: tip)
-            p.addLine(to: CGPoint(x: tip.x + cos(a - 2.55) * 18, y: tip.y + sin(a - 2.55) * 18))
-        }
+        // The tip sits exactly on the spot.
+        let k: CGFloat = 0.38, shape = Path(Emblem.front).applying(CGAffineTransform(scaleX: k, y: k))
+        shape.fill(Palette.accent).overlay(shape.stroke(.white, lineWidth: 1.6)).frame(width: 38, height: 38, alignment: .topLeading)
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
     }
 }

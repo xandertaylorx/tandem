@@ -1,4 +1,5 @@
 import SwiftUI
+import TandemCore
 
 /// Shapes that run together where they are close, like drops of water. Blurring them and then keeping only what is
 /// dense enough makes the necks between them.
@@ -28,7 +29,7 @@ struct Liquid: View {
     }
 }
 
-/// Tandem's mark: two drops that belong together. They rest side by side, circle each other while it works and swell with your voice.
+/// Tandem's mark, alive: the second pointer drops back and catches up while it works, and leans away with your voice.
 struct TandemMark: View {
     let phase: Agent.Phase
     var listening = false
@@ -38,15 +39,32 @@ struct TandemMark: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 40, paused: !busy || still)) { t in
-            let turn = busy && !still ? t.date.timeIntervalSinceReferenceDate * 3.4 : -0.75
-            let voice = listening ? CGFloat(min(level * 1.4, 1)) : 0
-            // Now and then the small one leaves far enough to part, then is drawn back in.
-            let reach = 7.6 + (busy && !still ? 1.6 * CGFloat(sin(turn * 0.7)) : 0) + voice * 1.5
-            let middle = CGPoint(x: 13 - cos(turn) * 2.6, y: 13 - sin(turn) * 2.6)
-            Liquid(parts: [.drop(middle, 5.6 + voice * 2), .drop(CGPoint(x: 13 + cos(turn) * reach, y: 13 + sin(turn) * reach), 3.7 + voice)],
-                   color: Look.accent, softness: 1.3)
+            let beat = busy && !still ? (1 - cos(t.date.timeIntervalSinceReferenceDate * 5.2)) * 6 : 0
+            Canvas { g, size in
+                let k = size.width / 100 * 0.74, away = CGFloat(beat) + (listening ? CGFloat(min(level * 1.4, 1)) * 13 : 0)
+                g.translateBy(x: size.width * 0.11, y: size.height * 0.11)
+                g.scaleBy(x: k, y: k)
+                g.fill(Path(Emblem.front), with: .color(Look.text))
+                g.fill(Path(Emblem.back(away)), with: .color(Look.accent))
+            }
         }
-        .frame(width: 26, height: 26).opacity(phase == .paused || phase == .suspended ? 0.45 : 1)
-        .animation(.easeOut(duration: 0.1), value: level)
+        .frame(width: 26, height: 26).opacity(phase == .paused || phase == .suspended ? 0.45 : 1).accessibilityHidden(true)
     }
+
+    /// One colour, so macOS can tint it to suit the menu bar.
+    static let menuBar: NSImage = {
+        let side: CGFloat = 18, mark: CGFloat = 15
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            c.translateBy(x: (side - mark) / 2, y: (side - mark) / 2)
+            c.scaleBy(x: mark / 100, y: mark / 100)
+            c.addPath(Emblem.front)
+            c.addPath(Emblem.back())
+            c.fillPath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Tandem"
+        return image
+    }()
 }

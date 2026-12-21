@@ -12,7 +12,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/Tandem "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
 icons=$stage/AppIcon.iconset
-swift scripts/icon.swift "$icons"
+cat Sources/TandemCore/Emblem.swift scripts/icon.swift > "$stage/icon.swift"
+swift "$stage/icon.swift" "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/{print $2; exit}')}
 codesign --force --options runtime --entitlements Resources/Tandem.entitlements --sign "${identity:--}" "$app"

@@ -8,7 +8,7 @@ It is an independent, open-source take on the idea behind ChatGPT's Skydive. It 
 
 Read the [Skydive feature comparison and implementation notes](SKYDIVE.md) for sources, architectural differences and current limits.
 
-![Circles, boxes, arrows, highlights, notes and a card drawn by Tandem](docs/drawing.jpg)
+![A small diagram card drawn by Tandem beside some notes, with a close button](docs/drawing.jpg)
 
 ## Use the model you have
 
@@ -35,7 +35,7 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Takes corrections**: type or speak while it works and it changes course. Start with "and then" to add a step without interrupting.
 - **Replies in place**: answers form like a drop of liquid and type out in a small bubble near what they are about, in empty space where there is some, black or white to stand out from what is behind it. Hover to keep one, or click × to dismiss it. Long answers and problems appear in the panel.
 - **Sketches**: ask for a picture and Tandem draws it in a clear spot, or on a sheet of paper when the screen is busy or dark.
-- **Explains**: ask how something works and it draws a tidy diagram on a clean board, laid out by the app.
+- **Explains**: ask how something works and it draws a small diagram on a card beside your work, laid out by the app, with an X to close it.
 - **Remembers**: standing instructions, plus anything you ask it to remember.
 - **Works without a model** for everyday things: "scroll down", "open Notes and close Safari", "click Save", "next tab", "turn it up", "search YouTube for lo-fi".
 
@@ -51,7 +51,7 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 | “Show me how instead” | Switch to teaching during a task. “Turn off teaching mode” enables actions again. |
 | “Pause”, “resume” or a correction | Interrupt a model task or text watch. Model tasks inspect the screen again before continuing. |
 
-For a drawing that stays in a document, ask Tandem to draw **inside the app** using its drawing tool. It asks before each freehand stroke. For a temporary sketch, ask for a screen overlay.
+For a drawing that stays in a document, ask Tandem to draw **inside the app** using its drawing tool. It asks once before drawing in a page. For a temporary sketch, ask for a screen overlay.
 
 The microphone remains available while Tandem works. Stop or double Escape ends the task and turns off listening. Under ⋯, **Show activity** reveals the last 50 action entries and counts new images and model turns for this task. Provider billing and plan usage may differ.
 

@@ -96,16 +96,16 @@ extension Layout {
             return settle(CGSize(width: side, height: side), near: subject, in: area, solid: solid, clutter: clutter, gap: 12, tidy: 14)
         }
         func free(_ r: CGRect) -> Bool { !solid.contains { $0.intersects(r) } }
-        guard let clutter else { return (spot(0.42), true) }
+        guard let clutter else { return (spot(0.3), true) }
         var plain: CGRect?
-        for share in [0.52, 0.44, 0.36, 0.28] as [CGFloat] {
+        for share in [0.36, 0.31, 0.26] as [CGFloat] {
             let r = spot(share)
             guard free(r), clutter.share(r) < 0.012 else { continue }
             if clutter.light(r) > 0.8 { return (r, false) }
             plain = plain ?? r
         }
         if let plain { return (plain, true) }
-        for share in [0.42, 0.32] as [CGFloat] { let r = spot(share); if free(r) { return (r, true) } }
-        return (spot(0.28), true)
+        for share in [0.32, 0.26] as [CGFloat] { let r = spot(share); if free(r) { return (r, true) } }
+        return (spot(0.24), true)
     }
 }

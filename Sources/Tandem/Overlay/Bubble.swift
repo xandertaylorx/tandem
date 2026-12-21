@@ -19,7 +19,7 @@ struct Bubble: Identifiable, Equatable {
     var from: CGPoint?
 
     static let pad = CGSize(width: 18, height: 12)
-    static func scale(_ display: CGRect) -> CGFloat { Words.scale(display.width) > 1.3 ? 1.15 : 1 }
+    static func scale(_ display: CGRect) -> CGFloat { Words.scale(display.width) }
     private static let fonts: [NSFont] = [1, 1.15].map { k in
         let plain = NSFont.systemFont(ofSize: 16 * k)
         return plain.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: 16 * k) } ?? plain

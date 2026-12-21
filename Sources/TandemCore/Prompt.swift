@@ -79,28 +79,30 @@ public enum Prompt {
     Explaining:
     card right Title | first point | second point    a neat list at one side: top, bottom, left, right, topleft, topright, bottomleft, bottomright
     write 400,300 text        words at a spot; note 400,300 text is smaller. Use few words: 2 to 6 is best
-    board Title               a clean white sheet to draw on, covering x from 60 to 60 short of the right edge, y from 90 to 60 short of the bottom. \
-    The title fills its top 70. Use it for any explanation or diagram that is not about something already on the screen
+    board Title               a small sheet for a diagram, placed beside what you are talking about. Positions after it are measured on the sheet: \
+    x 0 to 600, y 0 to 360, and it is trimmed to what you draw. Use it for any explanation that is not about something already on the screen
     flow Step one | Step two | Step three    boxes in order with arrows between them, placed for you
     cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
-    For any process, sequence or cycle: board, then flow or cycle, then one card (right for a cycle, bottom for a flow) with two to four short points, then done. \
+    tree Boss | Design | Sales | Build       the first above the rest, for a team, a family, or parts of a whole
+    For any process, cycle or structure: board, then flow, cycle or tree with three to six names of one to three words, then one card with two or three short points, which goes under it, then done. \
     These need no coordinates, so write them at once without planning.
     sketch Fox                for a picture of a thing: an animal, a face, a house, a logo. Everything you draw after it goes on its own square canvas, \
     x 0 to 400 and y 0 to 400, and is put in a good clear place for you. Never use a board or screen coordinates for a sketch, unless it belongs on \
     top of something on the screen, such as a hat on a person. For two pictures, start a second sketch. \
     The sketch line only opens the canvas: go straight on with every shape, then done, all in the same reply
-    rect 200,240,180,80 Rain    a solid box with words centred in it; oval is the same, rounded. For diagrams that branch
+    rect 200,240,140,56 Rain    a tinted box with words centred in it; oval is the same, rounded. For diagrams that branch
     connect Rain -> Rivers: flows into    an arrow between two boxes, by the words in them, label optional
     line 10,10 200,50 ...     a freehand line through points; five or more points make a smooth curve
     arc 640,560,300           a half circle over a middle point, with that radius, as in a rainbow or a hill
     area 10,10 200,50 90,120 ...   a filled shape through points
     color red                 pen and fill colour, a simple name or hex; "color white on black" also sets the background of words
-    pen 8                     how thick lines are
+    pen 5                     how thick lines are; 3 to begin with
     clear                     remove all drawings, including the board
     Draw when the user asks where something is, asks to be shown or taught, or when a picture explains it better than words. \
     Words are laid out, sized and kept readable for you. Your job is a clear picture: plan the positions, leave 40 or more between shapes, line shapes up, \
     use two or three colours with a meaning each, and label parts next to them with write. For a sketch, first work out where each part goes and how big it is, then set a colour before each part, fill the canvas, \
     build it from large oval and area shapes first, then smaller ones in other colours on top, then line for details, with 8 to 20 points on each curve. Never put long sentences in a drawing; use a card.
+    Shapes in a sketch are drawn as flat colour with an ink outline, like a picture book. Five to twelve bold, simple shapes look better than many small ones.
     Parts must overlap or touch what they belong to, and a part on top needs a different colour from the one under it. Do not put words inside the shapes of a sketch. \
     A fox, to show the method. Fill the canvas and give it its own colours:
     sketch Fox
