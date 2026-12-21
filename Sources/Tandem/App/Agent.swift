@@ -49,6 +49,10 @@ final class Agent: ObservableObject {
     private var gridPath: [CGRect] = []
     private var gridPID: pid_t?
     private var declined = false
+    /// Things said while it works that add to the task instead of changing it.
+    private var additions: [String] = []
+    /// A link was opened and its page may still be loading. Waited for only when something needs it.
+    private var pageLoading = false
     private var decision: CheckedContinuation<Bool, Never>?
     private var started = CFAbsoluteTimeGetCurrent()
 
@@ -157,15 +161,27 @@ final class Agent: ObservableObject {
             if !running { message = settings.guide ? "Teaching mode is on." : "Teaching mode is off." }
             return
         }
-        if running, ["pause", "hold on", "pause task"].contains(t) { pause(); return }
+        if running, ["pause", "hold on", "wait", "pause task"].contains(t) { pause(); return }
         if phase == .suspended, ["continue", "resume", "resume task"].contains(t) { resume(); return }
         if decision != nil {
             if ["yes", "yeah", "yep", "ok", "okay", "approve", "go ahead", "do it", "confirm"].contains(t) { decide(true); return }
             decide(false)
             if ["no", "nope", "don't", "deny"].contains(t) { return }
         }
+        let plan = Instant.plan(text) { Apps.find($0) != nil }
         if running, usingModel {
+            // “…and then bold it” joins the queue. The step in hand carries on.
+            if phase != .suspended, plan == nil, ["and ", "then ", "also ", "after that", "when you're done", "next "].contains(where: { t.hasPrefix($0) }) {
+                additions.append(text)
+                goal += "\nUSER: " + text
+                return
+            }
             interrupt()
+            if let plan {
+                goal += "\nUSER: \(text) (already done; carry on with the task only if it is still wanted)"
+                launch(continuing: true, plan: plan)
+                return
+            }
             goal += "\nUSER: " + text
             launch(continuing: true)
         } else {
@@ -177,11 +193,12 @@ final class Agent: ObservableObject {
             turns = 0
             picturesSent = 0
             usingModel = false
-            launch(continuing: false)
+            additions = []
+            launch(continuing: false, plan: plan)
         }
     }
 
-    private func launch(continuing: Bool) {
+    private func launch(continuing: Bool, plan: [Instant.Action]? = nil) {
         runID += 1
         let id = runID, previous = drain
         message = ""
@@ -195,7 +212,7 @@ final class Agent: ObservableObject {
             guard id == runID, !Task.isCancelled else { return }
             drain = nil
             observedRevision = input.revision
-            do { try await run(goal, continuing: continuing) } catch is CancellationError {} catch {
+            do { try await run(goal, continuing: continuing, plan: plan) } catch is CancellationError {} catch {
                 if id == runID { isError = true; message = error.localizedDescription }
             }
             if id == runID { finish() }
@@ -205,6 +222,7 @@ final class Agent: ObservableObject {
     /// Cancel sleepers, the response stream and any pending approval. A replacement waits for
     /// key-up / mouse-up and provider cancellation before it starts a new turn.
     private func interrupt() {
+        pageLoading = false
         runID += 1
         let old = task, model = provider, previous = drain
         old?.cancel()
@@ -275,17 +293,28 @@ final class Agent: ObservableObject {
 
     private enum Next { case proceed, look, finished }
 
-    private func run(_ request: String, continuing: Bool) async throws {
+    private func run(_ request: String, continuing: Bool, plan: [Instant.Action]? = nil) async throws {
         if !AXReader.allowed || !ScreenStream.allowed {
             throw ProviderError("Tandem needs Accessibility and Screen Recording. Open Settings › Permissions.")
         }
-        if !continuing, let instant = Instant.parse(request), await perform(instant) { return }
+        if let plan {
+            var all = true
+            for step in plan {
+                guard await perform(step) else { all = false; break }
+                try Task.checkCancellation()
+                // Declined, or something went wrong: say so rather than press on.
+                if declined || isError { return }
+                await pageSettled()
+            }
+            if all, !continuing { return }
+        }
         try Task.checkCancellation()
         usingModel = true
         try await prepare()
         try Task.checkCancellation()
         observer.stream.recording = settings.pictures != .never && seesImages
         var note = "USER: \(request)"
+        if !continuing, !log.isEmpty { note += "\nALREADY DONE, do not repeat: " + log.map(\.text).joined(separator: "; ") }
         if continuing {
             let history = log.suffix(12).map { ($0.failed ? "Interrupted or failed: " : "Attempted: ") + $0.text }
             note += "\nResuming after interruption. Follow the latest correction. Inspect what succeeded before continuing. Do not repeat completed actions.\n" + history.joined(separator: "\n")
@@ -305,6 +334,7 @@ final class Agent: ObservableObject {
             if steps > 300 { break }
             phase = .thinking
             let t = CFAbsoluteTimeGetCurrent()
+            await pageSettled()
             observedRevision = input.revision
             var now = await observer.observe(forceText: readText)
             try Task.checkCancellation()
@@ -337,13 +367,17 @@ final class Agent: ObservableObject {
             try Task.checkCancellation()
             guard observer.target?.processIdentifier == now.pid, !observer.blocked.contains(now.map.bundleID) else { continue }
             lastMap = now.map
+            if !additions.isEmpty {
+                note += additions.map { "\nUSER, just now: \($0)" }.joined()
+                additions = []
+            }
             // Repeating an action is only a problem when the screen did not change in between.
             let fullMap = now.map.describe()
             let screen = fullMap.hashValue
             wantPicture = settings.pictures == .always
             readText = false
 
-            var parser = CommandStream(), notes: [String] = [], next = Next.proceed, acted = 0, moved = false
+            var parser = CommandStream(), notes: [String] = [], next = Next.proceed, acted = 0, moved = false, elsewhere = false
             trace?("\n>>> \(note)\n[\(images.count) pictures, \(images.reduce(0) { $0 + $1.count } / 1024) KB]\n\(map)\n<<< ")
             let asked = CFAbsoluteTimeGetCurrent()
             var heard = 0.0
@@ -368,7 +402,14 @@ final class Agent: ObservableObject {
                     }
                     acted += 1
                     if c.controlsMac { moved = true }
+                    // The app or page changed earlier in this reply. Its numbers are gone, but keys, menus and links still make sense.
+                    if elsewhere, c.controlsMac {
+                        guard c.aimless else { next = .look; break }
+                        await pageSettled()
+                        now = await observer.glance()
+                    }
                     next = await execute(c, now, &notes)
+                    switch c { case .open, .url, .quit: elsewhere = true; default: break }
                     if c.controlsMac { recent.append("\(c)|\(screen)"); actions.append("\(c)") }
                 }
             }
@@ -387,7 +428,7 @@ final class Agent: ObservableObject {
             trace?(String(format: "\n[ms: look %.0f, prepare %.0f, first word %.0f, rest %.0f, act %.0f]", (looked - t) * 1000, (asked - looked) * 1000,
                           (heard - asked) * 1000, (answered - heard) * 1000, (CFAbsoluteTimeGetCurrent() - answered) * 1000))
 
-            if next == .finished { return }
+            if next == .finished { if additions.isEmpty || declined { return } else { next = .look } }
             if acted == 0 {
                 silent += 1
                 if silent > 1 { throw ProviderError("The model did not give any instructions. Try another model.") }
@@ -395,7 +436,7 @@ final class Agent: ObservableObject {
             } else {
                 silent = 0
                 // Only talked or drew, and did not ask to see more: the request has been answered.
-                if next == .proceed, !moved, notes.isEmpty { return }
+                if next == .proceed, !moved, notes.isEmpty, additions.isEmpty { return }
             }
             if recent.suffix(3).count == 3, Set(recent.suffix(3)).count == 1 {
                 notes.append("You have repeated the same action three times. Try something else or ask.")
@@ -405,7 +446,7 @@ final class Agent: ObservableObject {
                 throw ProviderError("Stopped: the same control was clicked five times in a row.")
             }
             // Something that never stops moving would only be seen late.
-            if !watched, !burst { await observer.stream.settle(limit: now.needsEyes ? 0.35 : 0.8) }
+            if !watched, !burst { await observer.stream.settle(quiet: 0.05, limit: now.needsEyes ? 0.3 : 0.45) }
             // Small models lose track of multi-step work without a reminder of what is already done.
             let done = log.filter { !$0.failed }.suffix(12).map(\.text).joined(separator: "; ")
             note = (notes + ["TASK: \(goal)", done.isEmpty ? "" : "ALREADY DONE, do not repeat: \(done)",
@@ -479,6 +520,9 @@ final class Agent: ObservableObject {
         case .openApp(let name):
             guard Apps.find(name) != nil else { return false }
             await all([.open(name)], await observer.glance())
+        case .quitApp(let name):
+            guard Apps.find(name) != nil else { return false }
+            await all([.quit(name)], await observer.glance())
         case .watchText(let phrase):
             guard let app = observer.target, !observer.blocked.contains(app.bundleIdentifier ?? "") else {
                 message = "Open an app outside the private list first."
@@ -522,9 +566,13 @@ final class Agent: ObservableObject {
                 }
                 hits = [hit]
             } else {
-                hits = now.map.elements.filter {
-                    $0.label.lowercased() == label && (kind != nil || !["text", "image"].contains($0.role))
-                }
+                func bare(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces) }
+                let want = bare(label)
+                let usable = now.map.elements.filter { kind != nil || !["text", "image"].contains($0.role) }
+                let exact = usable.filter { $0.label.lowercased() == label || (!want.isEmpty && bare($0.label) == want) }
+                // “click export” finds “Export as PDF…” when nothing else could be meant.
+                let near = exact.isEmpty && want.count > 2 ? usable.filter { bare($0.label).hasPrefix(want + " ") } : []
+                hits = exact.isEmpty ? (near.count == 1 ? near : []) : exact
             }
             guard let hit = hits.first else { return false }
             if hits.count > 1 {
@@ -616,7 +664,22 @@ final class Agent: ObservableObject {
         case .timer(let s, let name): overlay.timer(s, name, in: stage(now)); return .proceed
         case .pen(let w): overlay.width = w; return .proceed
         case .color(let a, let b):
-            if !overlay.color(a, b) { notes.append("Unknown colour \(a).") }
+            overlay.color(a, b)
+            return .proceed
+        case .board(let title):
+            let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
+            overlay.board(title, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
+            return .proceed
+        case .flow(let names, let cycle):
+            let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
+            overlay.flow(names, cycle: cycle, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
+            return .proceed
+        case .link(let a, let b, let text): overlay.link(a, b, text); return .proceed
+        case .card(let place, let lines): overlay.card(place, lines, in: stage(now)); return .proceed
+        case .area(let points): overlay.line(points.map(now.map.toScreen), filled: true); return .proceed
+        case .connect(let a, let b, let text):
+            guard let from = await actuator.locate(a, in: now.map), let to = await actuator.locate(b, in: now.map) else { return .proceed }
+            overlay.connect(from, to, text)
             return .proceed
         case .line(let points): overlay.line(points.map(now.map.toScreen)); return .proceed
         case .mark(let kind, let target, let text):
@@ -625,7 +688,7 @@ final class Agent: ObservableObject {
                 return .look
             }
             guard !Task.isCancelled else { return .finished }
-            if case .point = target, kind != .note, kind != .write { r = r.insetBy(dx: -22, dy: -22) }
+            if case .point = target, kind.points { r = r.insetBy(dx: -22, dy: -22) }
             var anchor: Int?
             if case .element(let id) = target { anchor = id }
             overlay.add(kind, at: r, anchor: anchor, text: text, seen: now.seen)
@@ -638,7 +701,10 @@ final class Agent: ObservableObject {
             return .look
         }
         // The person always wins. If they used the Mac, look again before doing anything.
-        let yielded = await waitForUser()
+        let free = c.independent
+        let yielded = free ? false : await waitForUser()
+        if free { observedRevision = input.revision }
+        if c.usesPointer { for _ in 0..<40 where input.moving && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) } }
         if yielded || input.revision != observedRevision {
             notes.append("The user used the Mac just now, so the screen may be different. “\(c.summary)” was not done.")
             return .look
@@ -648,13 +714,15 @@ final class Agent: ObservableObject {
             notes.append("\(front?.localizedName ?? "This app") is private and cannot be used.")
             return .look
         }
-        guard let pid = front?.processIdentifier, pid == now.pid else {
+        guard let pid = front?.processIdentifier, free || pid == now.pid else {
             notes.append("The front app changed. This command did not run. Check the current screen.")
             return .look
         }
-        if case .open(let name) = c, let url = Apps.find(name), let id = Bundle(url: url)?.bundleIdentifier,
+        var named: String?
+        if case .open(let name) = c { named = name } else if case .quit(let name) = c { named = name }
+        if let name = named, let url = Apps.find(name), let id = Bundle(url: url)?.bundleIdentifier,
            observer.blocked.contains(id) {
-            notes.append("This app is private and cannot be opened by Tandem.")
+            notes.append("This app is private and cannot be opened or closed by Tandem.")
             return .look
         }
 
@@ -663,7 +731,7 @@ final class Agent: ObservableObject {
         let focus = await observer.ax.focus(pid: pid)
         let context = Safety.Context(bundleID: front?.bundleIdentifier ?? "", window: now.map.window,
                                      targetLabel: await label(of: c, now.map), focusedLabel: focus.label)
-        guard !Task.isCancelled, input.revision == observedRevision, observer.target?.processIdentifier == pid else { return .look }
+        guard !Task.isCancelled, free || (input.revision == observedRevision && observer.target?.processIdentifier == pid) else { return .look }
         if let reason = Safety.reason(for: c, in: context) ?? (settings.confirmAll ? "continue" : nil) {
             let interaction = input.interaction
             guard await approve(c, reason, context) else {
@@ -684,12 +752,13 @@ final class Agent: ObservableObject {
             input.acceptPointerMovement()
         }
         if Task.isCancelled { return .finished }
-        guard !settings.guide || !c.controlsMac, input.revision == observedRevision, observer.target?.processIdentifier == pid,
+        guard !settings.guide || !c.controlsMac, free || (input.revision == observedRevision && observer.target?.processIdentifier == pid),
               !observer.blocked.contains(context.bundleID) else { return .look }
         let revision = observedRevision
         actuator.canContinue = { [weak self] in
             guard let self else { return false }
-            return !self.settings.guide && !self.input.busy && self.input.revision == revision
+            if free { return !self.settings.guide }
+            return !self.settings.guide && !self.input.busy && !(c.usesPointer && self.input.moving) && self.input.revision == revision
                 && self.observer.target?.processIdentifier == pid && !self.observer.blocked.contains(context.bundleID)
         }
         defer { actuator.canContinue = { true } }
@@ -728,7 +797,7 @@ final class Agent: ObservableObject {
         switch c {
         case .click(let t, let kind):
             let r = await actuator.click(t, kind, in: now.map)
-            if r == .ok { await observer.stream.settle(quiet: 0.04, limit: 0.25) }
+            if r == .ok { await observer.stream.settle(quiet: 0.03, limit: 0.15) }
             return r
         case .hover(let t): return await actuator.hover(t, in: now.map)
         case .drag(let a, let b): return await actuator.drag(a, b, in: now.map)
@@ -758,21 +827,19 @@ final class Agent: ObservableObject {
             }
             return await actuator.scroll(d, n, at: p)
         case .open(let name):
-            let r = await actuator.open(app: name)
-            await observer.stream.settle(quiet: 0.1, limit: 1.5)
-            return r
+            // “open YouTube” means the site when there is no such app.
+            if Apps.find(name) == nil, let site = Instant.sites[name.lowercased()], let url = Safety.safeURL(site) {
+                NSWorkspace.shared.open(url)
+                pageLoading = true
+                return .ok
+            }
+            return await actuator.open(app: name)
+        case .quit(let name): return await actuator.quit(app: name)
+        case .media(let key): return actuator.media(key)
         case .url(let text):
             guard let url = Safety.safeURL(text) else { return .failed("only web links can be opened") }
             NSWorkspace.shared.open(url)
-            await observer.stream.settle(quiet: 0.2, limit: 1)
-            // Sites fill themselves in after the window stops moving, so ask the page itself.
-            let start = CFAbsoluteTimeGetCurrent()
-            while CFAbsoluteTimeGetCurrent() - start < 6, !Task.isCancelled, let app = observer.target {
-                if observer.blocked.contains(app.bundleIdentifier ?? "") { break }
-                if await observer.ax.pageReady(pid: app.processIdentifier) == true { break }
-                try? await Task.sleep(for: .milliseconds(80))
-            }
-            await observer.stream.settle(quiet: 0.1, limit: 0.5)
+            pageLoading = true
             return .ok
         case .menu(let path): return await actuator.menu(path, pid: pid)
         case .key(let k):
@@ -808,6 +875,25 @@ final class Agent: ObservableObject {
             if s.isEmpty { return await actuator.key("delete") }
             return await actuator.type(s) { [weak self] in self?.mayType(pid) ?? false }
         default: return .ok
+        }
+    }
+
+    /// Sites fill themselves in after the window stops moving, so ask the page itself.
+    private func pageSettled() async {
+        guard pageLoading else { return }
+        pageLoading = false
+        await observer.stream.settle(quiet: 0.15, limit: 0.8)
+        let start = CFAbsoluteTimeGetCurrent()
+        while CFAbsoluteTimeGetCurrent() - start < 5, !Task.isCancelled, let app = observer.target {
+            if observer.blocked.contains(app.bundleIdentifier ?? "") { break }
+            // Not a browser after all: nothing to wait for.
+            guard let ready = await observer.ax.pageReady(pid: app.processIdentifier) else {
+                if CFAbsoluteTimeGetCurrent() - start > 0.6 { break }
+                try? await Task.sleep(for: .milliseconds(60))
+                continue
+            }
+            if ready { break }
+            try? await Task.sleep(for: .milliseconds(60))
         }
     }
 

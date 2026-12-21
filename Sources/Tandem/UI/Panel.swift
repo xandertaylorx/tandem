@@ -52,14 +52,42 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         }
         // Hold ⌘D to talk and let go to send; tap it to keep listening.
         NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyUp]) { [weak self] e in
-            MainActor.assumeIsolated { self?.endTalk(e) }
+            MainActor.assumeIsolated { self?.endTalk(e); if e.type == .flagsChanged { self?.talkAnywhere(e) } }
             return e
         }
-        NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyUp]) { [weak self] e in
-            MainActor.assumeIsolated { self?.endTalk(e) }
+        NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyUp, .keyDown]) { [weak self] e in
+            MainActor.assumeIsolated { self?.endTalk(e); self?.talkAnywhere(e) }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) ?? false } ? nil : e
+        }
+    }
+
+    /// Hold the right ⌘ on its own in any app to talk. This works while Tandem is busy too, when its panel has given
+    /// the keyboard back. Pressing any other key means it was an ordinary shortcut.
+    private var rightCommand: Task<Void, Never>?
+    private var talkingAnywhere = false
+    private func talkAnywhere(_ e: NSEvent) {
+        let held = e.type == .flagsChanged && e.keyCode == 54 && e.modifierFlags.contains(.command)
+            && e.modifierFlags.isDisjoint(with: [.shift, .option, .control])
+        if held {
+            rightCommand?.cancel()
+            rightCommand = Task {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled, !voice.listening else { return }
+                talkingAnywhere = true
+                if !panel.isVisible {
+                    place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+                    panel.orderFrontRegardless()
+                    agent.warm()
+                }
+                await voice.start(pushToTalk: true)
+            }
+        } else if e.type != .keyUp {
+            rightCommand?.cancel()
+            guard talkingAnywhere else { return }
+            talkingAnywhere = false
+            if e.type == .keyDown { voice.stop() } else { voice.release() }
         }
     }
 
@@ -231,7 +259,7 @@ struct PanelView: View {
             } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
             Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D, or hold it while you speak)")
+                .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D here, or hold right ⌘ in any app)")
                 .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             if agent.running {
                 if agent.canPause || agent.phase == .suspended {

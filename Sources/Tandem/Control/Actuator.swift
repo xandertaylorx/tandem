@@ -282,6 +282,13 @@ final class Actuator {
         guard let url = Apps.find(name) else { return .failed("there is no app called \(name)") }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        // Already up with a window: bringing it forward is all there is to do.
+        if let app = Self.running(url), !app.isHidden, Displays.frontWindow(app.processIdentifier) != nil, app.activate() {
+            for _ in 0..<20 {
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { return .ok }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         do {
             let app = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
             for _ in 0..<150 where NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
@@ -291,6 +298,35 @@ final class Actuator {
             for _ in 0..<75 where Displays.frontWindow(app.processIdentifier) == nil { try? await Task.sleep(for: .milliseconds(20)) }
             return .ok
         } catch { return .failed(error.localizedDescription) }
+    }
+
+    private static func running(_ url: URL) -> NSRunningApplication? {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first { !$0.isTerminated }
+    }
+
+    /// Asks an app to close, the same as choosing Quit. It can still stop to ask about unsaved work.
+    func quit(app name: String) async -> Outcome {
+        guard let url = Apps.find(name) else { return .failed("there is no app called \(name)") }
+        guard let app = Self.running(url) else { return .failed("\(name) is not open") }
+        guard !interrupted else { return stopped }
+        guard app.terminate() else { return .failed("\(name) did not accept the request to close") }
+        for _ in 0..<60 where !app.isTerminated { try? await Task.sleep(for: .milliseconds(20)) }
+        return app.isTerminated ? .ok : .failed("\(app.localizedName ?? name) has not closed yet. It may be asking about unsaved work")
+    }
+
+    /// The same keys as on the keyboard, so whatever is playing responds.
+    func media(_ key: MediaKey) -> Outcome {
+        guard !interrupted else { return stopped }
+        let code = [MediaKey.louder: 0, .quieter: 1, .mute: 7, .play: 16, .next: 17, .previous: 18][key]!
+        for _ in 0..<(key == .louder || key == .quieter ? 3 : 1) {
+            for state in [0xA, 0xB] {
+                let e = NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
+                                           timestamp: 0, windowNumber: 0, context: nil, subtype: 8, data1: code << 16 | state << 8, data2: -1)
+                if let c = e?.cgEvent { post(c) }
+            }
+        }
+        return .ok
     }
 
     func menu(_ path: [String], pid: pid_t) async -> Outcome {
@@ -329,8 +365,10 @@ enum Apps {
         let want = normal(name)
         guard !want.isEmpty else { return nil }
         if let u = cache[want], FileManager.default.fileExists(atPath: u.path) { return u }
-        if cache.isEmpty || cache[want] == nil { index() }
+        // Listing folders on every half-heard word would add up.
+        if cache.isEmpty || Date().timeIntervalSince(indexed) > 5 { index() }
         if let u = cache[want] { return u }
+        guard want.count > 2 else { return nil }
         let close = cache.keys.filter { $0.hasPrefix(want) || $0.hasSuffix(" " + want) }
         return close.min { $0.count < $1.count }.flatMap { cache[$0] }
     }
@@ -339,7 +377,9 @@ enum Apps {
         s.lowercased().replacingOccurrences(of: ".app", with: "").trimmingCharacters(in: .whitespaces)
     }
 
+    private static var indexed = Date.distantPast
     private static func index() {
+        indexed = Date()
         let home = NSHomeDirectory()
         for dir in ["/System/Library/CoreServices/Applications", "/System/Applications/Utilities", "/System/Applications",
                     "/Applications/Utilities", "/Applications", home + "/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"] {

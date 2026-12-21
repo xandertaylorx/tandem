@@ -10,6 +10,7 @@ import TandemCore
 ///                        or --panel to show the window. Approvals are always declined
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
 ///   --draw-demo [secs]   draw one of everything
+///   --draw-file <commands> <png>  draw commands from a file into a picture, without touching the screen
 ///   --ui-shots <folder>  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
 enum DevTools {
@@ -61,15 +62,71 @@ enum DevTools {
                 if let i = args.firstIndex(of: "--stay"), let s = value(i + 1).flatMap(Double.init) { try? await Task.sleep(for: .seconds(s)) }
                 exit(a.isError ? 1 : 0)
             }
+        case "--draw-file":
+            // Draws the commands in a file onto a plain page and saves a picture. Nothing appears on the screen.
+            guard let source = value(1), let target = value(2), let text = try? String(contentsOfFile: source, encoding: .utf8) else { return false }
+            let ax = AXReader(), o = Overlay(ax: ax, stream: ScreenStream(), hidden: true)
+            let b = CGDisplayBounds(CGMainDisplayID()), size = Observer.modelSize(b)
+            let map = ScreenMap(app: "", window: "", display: b, size: size, elements: [])
+            func box(_ t: Target) -> CGRect {
+                switch t {
+                case .point(let p): return CGRect(origin: map.toScreen(p), size: .zero)
+                case .rect(let r):
+                    let a = map.toScreen(r.origin), c = map.toScreen(CGPoint(x: r.maxX, y: r.maxY))
+                    return CGRect(x: a.x, y: a.y, width: c.x - a.x, height: c.y - a.y)
+                case .element: return .zero
+                }
+            }
+            var parser = CommandStream(), skipped = 0
+            for c in parser.feed(text + "\n") {
+                switch c {
+                case .mark(let k, let t, let s):
+                    var r = box(t)
+                    if case .element = t { skipped += 1; continue }
+                    if case .point = t, k.points { r = r.insetBy(dx: -22, dy: -22) }
+                    o.add(k, at: r, anchor: nil, text: s)
+                case .line(let p): o.line(p.map(map.toScreen))
+                case .area(let p): o.line(p.map(map.toScreen), filled: true)
+                case .connect(let x, let y, let s): o.connect(box(x), box(y), s)
+                case .board(let s):
+                    let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
+                    o.board(s, in: CGRect(x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y))
+                case .flow(let n, let cycle):
+                    let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
+                    o.flow(n, cycle: cycle, in: CGRect(x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y))
+                case .link(let x, let y, let s): o.link(x, y, s)
+                case .card(let p, let l): o.card(p, l, in: b)
+                case .pin(let n, let p, let s): o.pin(n, p, s, in: b)
+                case .color(let x, let y): o.color(x, y)
+                case .pen(let w): o.width = w
+                case .big(let s): o.big(s, in: b)
+                case .clear: o.clear()
+                default: skipped += 1; print("not drawn: \(c)")
+                }
+            }
+            let page = ZStack(alignment: .topLeading) {
+                LinearGradient(colors: [.white, Color(white: 0.86), Color(white: 0.3)], startPoint: .leading, endPoint: .trailing)
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(0..<40, id: \.self) { _ in
+                        Text(String(repeating: "Ordinary words on an ordinary page, to draw over. ", count: 6)).font(.system(size: 15)).foregroundStyle(.gray).lineLimit(1)
+                    }
+                }.padding(20)
+                OverlayView(model: o.model, origin: b.origin, size: b.size, remove: { _ in }, still: true)
+            }.frame(width: b.width, height: b.height).clipped()
+            guard let image = ImageRenderer(content: page).cgImage,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
+            try? png.write(to: URL(fileURLWithPath: target))
+            print("drew \(o.model.marks.count) marks, \(o.model.pins.count) cards, skipped \(skipped)")
+            exit(0)
         case "--draw-demo":
             let o = app.agent.overlay, b = CGDisplayBounds(CGMainDisplayID())
             func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: b.minX + x, y: b.minY + y, width: w, height: h) }
             o.add(.circle, at: r(300, 260, 150, 50), anchor: nil, text: "Start here")
-            _ = o.color("green", nil); o.add(.box, at: r(620, 260, 200, 70), anchor: nil, text: "Then fill this in")
-            _ = o.color("blue", nil); o.add(.arrow, at: r(1200, 420, 120, 40), anchor: nil, text: "Save")
-            _ = o.color("yellow", nil); o.add(.highlight, at: r(300, 480, 260, 24), anchor: nil, text: "")
-            _ = o.color("white", "black"); o.add(.note, at: r(300, 560, 0, 0), anchor: nil, text: "A note with your own colours")
-            _ = o.color("red", nil); o.add(.write, at: r(700, 560, 0, 0), anchor: nil, text: "Writing on the screen")
+            o.color("green", nil); o.add(.box, at: r(620, 260, 200, 70), anchor: nil, text: "Then fill this in")
+            o.color("blue", nil); o.add(.arrow, at: r(1200, 420, 120, 40), anchor: nil, text: "Save")
+            o.color("yellow", nil); o.add(.highlight, at: r(300, 480, 260, 24), anchor: nil, text: "")
+            o.color("white", "black"); o.add(.note, at: r(300, 560, 0, 0), anchor: nil, text: "A note with your own colours")
+            o.color("red", nil); o.add(.write, at: r(700, 560, 0, 0), anchor: nil, text: "Writing on the screen")
             o.add(.underline, at: r(700, 600, 330, 10), anchor: nil, text: "")
             o.line((0..<40).map { CGPoint(x: b.minX + 300 + CGFloat($0) * 18, y: b.minY + 760 + sin(CGFloat($0) / 3) * 30) })
             o.movePointer(CGPoint(x: b.minX + 720, y: b.minY + 300), 0)

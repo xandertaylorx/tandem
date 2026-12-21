@@ -122,6 +122,98 @@ final class InstantTests: XCTestCase {
     }
 }
 
+final class PlanTests: XCTestCase {
+    private func plan(_ s: String) -> [Instant.Action]? {
+        Instant.plan(s) { ["notes", "safari", "calculator", "spotify"].contains($0) }
+    }
+
+    func testSeveralAtOnce() {
+        XCTAssertEqual(plan("open Notes and close Safari"), [.openApp("notes"), .quitApp("safari")])
+        XCTAssertEqual(plan("Can you please open Notes and Safari, then turn it up"), [.openApp("notes"), .openApp("safari"), .run([.media(.louder)])])
+        XCTAssertEqual(plan("open notes and then type milk and eggs and press enter"),
+                       [.openApp("notes"), .run([.type("milk and eggs")]), .run([.key("return")])])
+        XCTAssertEqual(plan("type salt and vinegar"), [.run([.type("salt and vinegar")])])
+        XCTAssertEqual(plan("um, close this window"), [.run([.key("cmd+w")])])
+    }
+
+    func testSitesAndSearches() {
+        XCTAssertEqual(plan("open YouTube"), [.run([.url("youtube.com")])])
+        XCTAssertEqual(plan("go to github"), [.run([.url("github.com")])])
+        XCTAssertEqual(plan("search youtube for lo-fi beats"), [.run([.url("youtube.com/results?search_query=lo%2Dfi%20beats")])])
+        // An installed app wins over the site of the same name.
+        XCTAssertEqual(plan("open spotify"), [.openApp("spotify")])
+    }
+
+    func testAnythingUnclearGoesToTheModel() {
+        for s in ["open the thing I was working on", "close the sale", "close the door and leave", "open Notes and write a poem", "google chrome",
+                  "open notes and find my shopping list", "go to my inbox"] {
+            XCTAssertNil(plan(s), s)
+        }
+    }
+
+    func testOnlyActionsThatIgnoreTheScreenRunWhileThePersonIsBusy() {
+        for c in ["open Notes", "quit Notes", "url a.com", "media next"] { XCTAssertTrue(CommandParser.parse(c)!.independent, c) }
+        for c in ["click 3", "type hi", "key cmd+w", "drag 1 to 2", "menu File > Close", "scroll down"] { XCTAssertFalse(CommandParser.parse(c)!.independent, c) }
+    }
+
+    func testUnfinishedSentences() {
+        for s in ["open notes and", "write a note called", "I want you to"] { XCTAssertTrue(Instant.unfinished(s), s) }
+        for s in ["open notes", "make it bold", ""] { XCTAssertFalse(Instant.unfinished(s), s) }
+    }
+}
+
+final class DrawingTests: XCTestCase {
+    func testCommandsInsideTagsStillRun() {
+        var s = CommandStream()
+        XCTAssertEqual(s.feed("<invoke name=\"x\">\n<parameter name=\"text\">circle 6 Divide</parameter>\n</invoke>\nclick 3</parameter>\n"),
+                       [.mark(.circle, .element(6), "Divide"), .click(.element(3), .single)])
+        XCTAssertNil(CommandParser.parse("<parameter name=\"text\"></parameter>"))
+    }
+
+    func testDiagrams() {
+        XCTAssertEqual(CommandParser.parse("flow A | B -> C"), .flow(["A", "B", "C"], cycle: false))
+        XCTAssertEqual(CommandParser.parse("connect i < 5 ? -> Run body: yes"), .link("i < 5 ?", "Run body", "yes"))
+        XCTAssertEqual(CommandParser.parse("oval 540,260 200,160 head"), .mark(.oval, .rect(CGRect(x: 540, y: 260, width: 200, height: 160)), "head"))
+        XCTAssertEqual(CommandParser.parse("card right Title | one | two"), .card(.right, ["Title", "one", "two"]))
+        XCTAssertEqual(CommandParser.parse("quit Safari"), .quit("Safari"))
+        guard case .line(let p)? = CommandParser.parse("arc 100,100,50") else { return XCTFail("arc") }
+        XCTAssertEqual(p.count, 25)
+        XCTAssertTrue(p.allSatisfy { $0.y <= 100.001 })
+    }
+
+    func testStepsNeverOverlapOrLeaveTheBoard() {
+        for area in [CGRect(x: 0, y: 0, width: 1100, height: 480), CGRect(x: -900, y: 50, width: 700, height: 420), CGRect(x: 0, y: 0, width: 420, height: 900)] {
+            for n in 2...8 {
+                for boxes in [Layout.flow(n, in: area), Layout.cycle(n, in: area)] {
+                    for (i, a) in boxes.enumerated() {
+                        XCTAssertTrue(area.insetBy(dx: -1, dy: -1).contains(a), "\(n) \(area)")
+                        for b in boxes.dropFirst(i + 1) { XCTAssertFalse(a.intersects(b), "\(n) boxes in \(area)") }
+                    }
+                }
+            }
+        }
+    }
+
+    func testWordsKeepClearOfEachOther() {
+        let screen = CGRect(x: 0, y: 0, width: 1280, height: 720)
+        var taken: [CGRect] = []
+        for _ in 0..<12 {
+            let r = Layout.place(CGSize(width: 180, height: 40), at: CGPoint(x: 1200, y: 700), in: screen, avoiding: taken)
+            XCTAssertTrue(screen.contains(r))
+            XCTAssertFalse(taken.contains { $0.intersects(r) })
+            taken.append(r)
+        }
+    }
+
+    func testWordsCanAlwaysBeRead() {
+        for name in ["red", "yellow", "violet", "white", "black", "light blue", "grey", "navy", "#777777"] {
+            guard let c = RGB(name: name) else { XCTFail(name); continue }
+            for back in [RGB.paper, .plate, c] { XCTAssertGreaterThanOrEqual(c.readable(on: back).contrast(back), 4.4, name) }
+        }
+        XCTAssertNil(RGB(name: "banana"))
+    }
+}
+
 final class ScreenMapTests: XCTestCase {
     private func map(_ labels: [String], window: String = "W") -> ScreenMap {
         ScreenMap(app: "App", bundleID: "a", window: window, display: CGRect(x: -1512, y: 98, width: 1512, height: 982),

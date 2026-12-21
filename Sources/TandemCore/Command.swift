@@ -14,10 +14,16 @@ public enum MarkKind: String, Equatable, Sendable, CaseIterable {
     case circle, box, arrow, underline, highlight, note, write
     /// A name badge that rides above a person or control.
     case tag
+    /// Solid shapes with words inside, for diagrams.
+    case oval, rect
+    /// True for drawings that point at something on the screen, as opposed to standing on their own.
+    public var points: Bool { ![.note, .write, .oval, .rect].contains(self) }
 }
 
 /// Where a pinned card sits in the window being used.
 public enum PinPlace: String, Equatable, Sendable, CaseIterable { case top, bottom, left, right, topleft, topright, bottomleft, bottomright }
+
+public enum MediaKey: String, Equatable, Sendable, CaseIterable { case play, next, previous, louder, quieter, mute }
 
 /// One line of model output. Commands are deliberately tiny so the first one can run
 /// a few tokens into the response.
@@ -35,6 +41,8 @@ public enum Command: Equatable, Sendable {
     case hold(String, Double)
     case scroll(ScrollDirection, Int, Target?)
     case open(String)
+    case quit(String)
+    case media(MediaKey)
     case url(String)
     case menu([String])
     case wait(Double)
@@ -46,6 +54,17 @@ public enum Command: Equatable, Sendable {
     case look(Double)
     case mark(MarkKind, Target, String)
     case line([CGPoint])
+    /// A filled outline through the points.
+    case area([CGPoint])
+    case connect(Target, Target, String)
+    /// An arrow between two shapes, by the words in them.
+    case link(String, String, String)
+    /// Steps laid out by the app: in order, or round in a circle.
+    case flow([String], cycle: Bool)
+    /// A clean sheet to draw and write on.
+    case board(String)
+    /// A titled list that stays at one side.
+    case card(PinPlace, [String])
     case color(String, String?)
     case big(String)
     case count([String])
@@ -64,9 +83,27 @@ public enum Command: Equatable, Sendable {
     /// True when the command touches the user's apps, as opposed to talking or drawing.
     public var controlsMac: Bool {
         switch self {
-        case .click, .hover, .drag, .stroke, .selectText, .replaceText, .type, .fill, .key, .hold, .scroll, .open, .url, .menu: return true
+        case .click, .hover, .drag, .stroke, .selectText, .replaceText, .type, .fill, .key, .hold, .scroll, .open, .quit, .media, .url, .menu: return true
         default: return false
         }
+    }
+
+    /// Needs nothing from the screen map, so it can still run after the front app or page has changed.
+    public var aimless: Bool {
+        switch self {
+        case .type, .key, .hold, .open, .quit, .media, .url, .menu, .scroll(_, _, nil): return true
+        default: return false
+        }
+    }
+
+    /// Means the same whatever is in front, so the person can carry on using the Mac meanwhile.
+    public var independent: Bool {
+        switch self { case .open, .quit, .url, .media: return true; default: return false }
+    }
+
+    /// Moves the real pointer for as long as it runs, so it cannot share it with the person.
+    public var usesPointer: Bool {
+        switch self { case .drag, .stroke, .hover: return true; default: return false }
     }
 
     /// Short human-readable description for the activity list.
@@ -95,6 +132,10 @@ public enum Command: Equatable, Sendable {
         case .hold(let k, _): return "Hold \(k)"
         case .scroll(let d, _, _): return "Scroll \(d.rawValue)"
         case .open(let a): return "Open \(a)"
+        case .quit(let a): return "Close \(a)"
+        case .media(let k):
+            return ["play": "Play or pause", "next": "Next track", "previous": "Previous track", "louder": "Turn it up",
+                    "quieter": "Turn it down", "mute": "Mute or unmute"][k.rawValue] ?? k.rawValue
         case .url(let u): return "Go to \(u)"
         case .menu(let p): return "Menu \(p.joined(separator: " › "))"
         case .wait: return "Wait"
@@ -103,7 +144,11 @@ public enum Command: Equatable, Sendable {
         case .display(let n): return "Look at display \(n)"
         case .look: return "Look closely"
         case .mark(let k, let t, _): return "Draw \(k.rawValue) at \(name(t))"
-        case .line: return "Draw line"
+        case .line, .area: return "Draw"
+        case .connect, .link: return "Draw an arrow"
+        case .flow: return "Draw the steps"
+        case .board(let s): return s.isEmpty ? "Open a board" : s
+        case .card(_, let lines): return lines.first ?? "Show a card"
         case .color(let c, _): return "Use \(c)"
         case .clear: return "Clear drawings"
         case .big(let s): return s
@@ -125,7 +170,18 @@ public enum CommandParser {
     public static func parse(_ raw: String) -> Command? {
         var line = raw.trimmingCharacters(in: .whitespaces)
         if line.isEmpty || line.hasPrefix("```") { return nil }
-        // Some models reach for tools they do not have. That is neither a command nor something to show.
+        // Some models wrap commands in tags for tools they do not have. What is inside is still a command;
+        // throwing it away would cost a whole extra turn.
+        if let open = line.range(of: #"^<(antml:)?parameter\b[^>]*>"#, options: .regularExpression) {
+            line.removeSubrange(open)
+            if let close = line.range(of: #"</(antml:)?parameter>.*$"#, options: .regularExpression) { line.removeSubrange(close) }
+            line = line.trimmingCharacters(in: .whitespaces)
+            return line.isEmpty ? nil : parse(line)
+        }
+        if let close = line.range(of: #"(</(antml:)?(parameter|invoke)>\s*)+$"#, options: .regularExpression), close.lowerBound > line.startIndex {
+            line.removeSubrange(close)
+            return parse(line)
+        }
         if line.range(of: #"^</?(antml:)?(invoke|parameter|function|tool)[\w:-]*\b"#, options: .regularExpression) != nil { return nil }
         for bullet in ["- ", "* ", "> "] where line.hasPrefix(bullet) { line.removeFirst(2) }
         if line.hasPrefix("`"), line.hasSuffix("`"), line.count > 2 { line = String(line.dropFirst().dropLast()) }
@@ -188,6 +244,10 @@ public enum CommandParser {
         case "open":
             let name = unquote(rest).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
             return name.isEmpty ? nil : .open(name)
+        case "quit":
+            let name = unquote(rest).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
+            return name.isEmpty ? nil : .quit(name)
+        case "media": return MediaKey(rawValue: rest.lowercased()).map { .media($0) }
         case "url", "goto": return rest.isEmpty || rest.contains(" ") ? nil : .url(unquote(rest))
         case "menu":
             let path = rest.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -227,13 +287,43 @@ public enum CommandParser {
             return .pin(p[0].lowercased(), place, p.count > 2 ? unquote(p[2]).replacingOccurrences(of: "\\n", with: "\n") : "")
         case "display": return Int(rest).flatMap { $0 > 0 ? .display($0) : nil }
         case "look": return rest.isEmpty ? .look(0) : finite(rest).map { .look(min(max($0, 0), 10)) }
-        case "line":
+        case "board": return .board(unquote(rest))
+        case "card":
+            let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            guard p.count == 2, let place = PinPlace(rawValue: p[0].lowercased().replacingOccurrences(of: "-", with: "")) else { return nil }
+            let lines = p[1].replacingOccurrences(of: "\\n", with: "|").split(separator: "|")
+                .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
+            return lines.isEmpty ? nil : .card(place, Array(lines.prefix(9)))
+        case "flow", "cycle":
+            let parts = rest.replacingOccurrences(of: " -> ", with: "|").split(separator: "|")
+                .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
+            return parts.count < 2 ? nil : .flow(Array(parts.prefix(8)), cycle: verb == "cycle")
+        case "connect":
+            if let arrow = rest.range(of: " -> ") {
+                let from = unquote(rest[..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)), tail = String(rest[arrow.upperBound...])
+                let p = tail.split(separator: ":", maxSplits: 1).map { unquote($0.trimmingCharacters(in: .whitespaces)) }
+                guard let to = p.first, !from.isEmpty, !to.isEmpty else { return nil }
+                return .link(from, to, p.count > 1 ? p[1] : "")
+            }
+            guard let (a, tail) = target(rest), let (b, label) = target(tail.hasPrefix("to ") ? String(tail.dropFirst(3)) : tail) else { return nil }
+            return .connect(a, b, unquote(label))
+        case "arc":
+            // Middle, radius, and optionally where to start and end in degrees. The top half unless told otherwise.
+            let p = rest.split(whereSeparator: { $0 == " " || $0 == "," }).map { finite(String($0)) }
+            guard p.count >= 3, !p.prefix(3).contains(nil), let r = p[2], r > 0 else { return nil }
+            let a = p.count > 4 ? p[3] ?? 180 : 180, b = p.count > 4 ? p[4] ?? 360 : 360
+            return .line((0...24).map { i in
+                let t = (a + (b - a) * Double(i) / 24) * .pi / 180
+                return CGPoint(x: p[0]! + cos(t) * r, y: p[1]! + sin(t) * r)
+            })
+        case "line", "area":
             let pts = rest.split(separator: " ").compactMap { numbers(String($0)) }
                 .filter { $0.count == 2 }.map { CGPoint(x: $0[0], y: $0[1]) }
+            if verb == "area" { return pts.count < 3 ? nil : .area(pts) }
             return pts.count < 2 ? nil : .line(pts)
         case "color", "colour":
             let p = rest.lowercased().components(separatedBy: " on ")
-            guard let fg = p.first, !fg.isEmpty, !fg.contains(" ") else { return nil }
+            guard let fg = p.first, !fg.isEmpty, fg.split(separator: " ").count <= 2 else { return nil }
             return .color(fg, p.count > 1 ? p[1] : nil)
         case "clear": return rest.isEmpty || rest == "all" ? .clear : nil
         case "say": return rest.isEmpty ? nil : .say(unquote(rest))
@@ -243,7 +333,12 @@ public enum CommandParser {
         case "done": return .done(unquote(rest))
         default:
             // Models often reach for "label" when they want text beside something.
-            guard let kind = verb == "label" ? .note : MarkKind(rawValue: verb), let (t, label) = target(rest) else { return nil }
+            guard let kind = verb == "label" ? .note : verb == "text" ? .write : MarkKind(rawValue: verb), var (t, label) = target(rest) else { return nil }
+            // “oval 540,260 200,160 head”: a corner and a size, with a space where the comma should be.
+            if case .point(let p) = t, let size = numbers(String(label.prefix { $0 != " " })), size.count == 2, size[0] > 0, size[1] > 0 {
+                t = .rect(CGRect(x: p.x, y: p.y, width: size[0], height: size[1]))
+                label = label.drop { $0 != " " }.trimmingCharacters(in: .whitespaces)
+            }
             return .mark(kind, t, unquote(label).replacingOccurrences(of: "\\n", with: "\n"))
         }
     }

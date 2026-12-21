@@ -58,7 +58,7 @@
   <div class="wrap">
     <a class="brand" href="#main" aria-label="Tandem, top of page"><span class="mark" aria-hidden="true"><svg><use href="#cur"/></svg><svg><use href="#cur"/></svg></span>Tandem</a>
     <nav aria-label="Sections">
-      <a href="#demos">Demos</a><a href="#performance">Performance</a><a href="#models">Models</a><a href="#how">How it works</a>
+      <a href="#demos">Demos</a><a href="#performance">Performance</a><a href="#new">What’s new</a><a href="#models">Models</a><a href="#how">How it works</a>
     </nav>
     <div class="actions"><a class="pill light" href="https://github.com/xandertaylorx/tandem">GitHub</a><a class="pill" href="#install">Install</a></div>
   </div>
@@ -203,27 +203,46 @@
         <p>Some commands run entirely on your Mac. For tasks that need a model, Tandem can start acting while the rest of the answer is still arriving.</p>
       </div>
       <dl class="metrics">
-        <div><dt>Read a window after warm-up</dt><dd>19–77 <small>ms</small></dd></div>
-        <div><dt>Save or type without a model</dt><dd>54–64 <small>ms</small></dd></div>
-        <div><dt>Click a numbered control, including cursor travel</dt><dd>458 <small>ms</small></dd></div>
+        <div><dt>Close an app by name, without a model</dt><dd>0.13 <small>s</small></dd></div>
+        <div><dt>The same task in the previous version</dt><dd>12.4 <small>s</small></dd></div>
+        <div><dt>Read a busy web page with 132 controls</dt><dd>0.2 <small>s</small></dd></div>
       </dl>
       <div class="bench">
-        <div class="benchmark-head"><h3>Tasks with a model</h3><span>First action</span><span>Finished</span></div>
+        <div class="benchmark-head"><h3>Complete answers from Claude Haiku 5.5</h3><span>Now</span><span>Before</span></div>
         <div class="result">
-          <p>Point out dark mode<small>Claude Haiku</small></p>
-          <div class="track" aria-hidden="true" style="--start:26%;--end:40%"></div><b>1.3 s</b><b>2.0 s</b>
+          <p>The first request<small>“Click Bluetooth”</small></p>
+          <div class="track" aria-hidden="true" style="--start:37%;--end:77%"></div><b>1.1 s</b><b>2.3 s</b>
         </div>
         <div class="result">
-          <p>Circle the multiply button<small>Ollama · Qwen3 4B Instruct</small></p>
-          <div class="track" aria-hidden="true" style="--start:34%;--end:38%"></div><b>1.7 s</b><b>1.9 s</b>
+          <p>Draw a diagram<small>“Draw how the water cycle works”</small></p>
+          <div class="track" aria-hidden="true" style="--start:40%;--end:90%"></div><b>1.2 s</b><b>2.7 s</b>
         </div>
         <div class="result">
-          <p>Play a video from YouTube search<small>Claude Haiku</small></p>
-          <div class="track" aria-hidden="true" style="--start:38%;--end:82%"></div><b>1.9 s</b><b>4.1 s</b>
+          <p>Two steps at once<small>“Turn on dark mode, then export it”</small></p>
+          <div class="track" aria-hidden="true" style="--start:30%;--end:33%"></div><b>0.9 s</b><b>1.0 s</b>
         </div>
-        <div class="axis" aria-hidden="true"><span>0 s</span><span>1 s</span><span>2 s</span><span>3 s</span><span>4 s</span><span>5 s</span></div>
+        <div class="result">
+          <p>Point something out<small>“Where is Export? Show me”</small></p>
+          <div class="track" aria-hidden="true" style="--start:40%;--end:40%"></div><b>1.2 s</b><b>0.9 s</b>
+        </div>
+        <div class="axis" aria-hidden="true"><span>0 s</span><span>1 s</span><span>2 s</span><span>3 s</span></div>
       </div>
-      <p class="fine">Earlier single runs on an M1 Pro with 16 GB of memory. These measurements predate the latest update. Results vary by model, connection and app. <a href="https://github.com/xandertaylorx/tandem/blob/446193cd2a453a5f6244435a6fe1b524a1adcc55/README.md#why-it-is-quick">See original timings ↗</a></p>
+      <p class="fine">Measured on 21 December 2026 on an M1 Pro. Model rows are the median of three runs, from sending the request to the end of the reply. They leave out the time apps take to respond. Pointing something out takes longer than before because the reply now includes a spoken answer. Closing an app was timed in Tandem itself: two runs now, one before. Results vary by connection and app. <a href="https://github.com/xandertaylorx/tandem#why-it-is-quick">See all the timings ↗</a></p>
+    </section>
+
+    <section id="new" class="sect">
+      <div class="head"><h2>New in<br>version 0.2</h2><p>Less waiting, clearer drawings, and you can keep talking and using your Mac while Tandem works.</p></div>
+      <figure class="shot"><img src="diagram.jpg" width="1400" height="680" loading="lazy" alt="A water cycle diagram drawn by Tandem: five labelled boxes joined by arrows in a circle, beside a short list of what drives it"><figcaption>Drawn by Tandem from three lines of instructions.</figcaption></figure>
+      <div class="three">
+        <div><h3>One reply, not two</h3><p>Tandem acts and finishes in the same answer. It also warms up the model when you open it, so your first request isn’t the slow one.</p></div>
+        <div><h3>More without a model</h3><p>“Open Notes and close Safari”, “turn it up” and “search YouTube for lo-fi” run on your Mac.</p></div>
+        <div><h3>Words you can read</h3><p>Labels sit on a plain background, choose a colour with enough contrast, and move out of each other’s way.</p></div>
+      </div>
+      <div class="three">
+        <div><h3>Diagrams that line up</h3><p>Ask how something works and Tandem opens a clean board. The app places every box and arrow itself.</p></div>
+        <div><h3>Talk from any app</h3><p>Hold the right ⌘ key and speak, even while Tandem is working. Start with “and then…” to add a step without interrupting.</p></div>
+        <div><h3>Carry on working</h3><p>Moving your mouse no longer interrupts a task, and Tandem can open or close apps while you’re busy in another.</p></div>
+      </div>
     </section>
 
     <section id="precision" class="sect">
@@ -268,7 +287,7 @@
       <div class="three">
         <div><h3>Acts as the model writes</h3><p>The reply is one command per line, and each runs as soon as its line arrives.</p></div>
         <div><h3>Presses controls directly</h3><p>Where an app allows it, buttons are pressed without moving your pointer.</p></div>
-        <div><h3>Skips the model when it can</h3><p>“Scroll down”, “open Notes” and “click Save” run on your Mac straight away.</p></div>
+        <div><h3>Skips the model when it can</h3><p>“Scroll down”, “close Safari” and “click Save” run on your Mac straight away.</p></div>
       </div>
     </section>
 
@@ -289,7 +308,7 @@
       </div></div>
       <div class="three">
         <div><h3>It asks first</h3><p>Review recognized actions like sending a message, deleting a file or making a payment.</p></div>
-        <div><h3>You always win</h3><p>Move the mouse or type and it pauses, then looks again. Press Esc twice to stop it.</p></div>
+        <div><h3>You always win</h3><p>Click, scroll or type and it pauses, then looks again. Press Esc twice to stop it.</p></div>
         <div><h3>Some things are off limits</h3><p>Tandem excludes known password managers and permission agents. Add other private apps in Settings.</p></div>
       </div>
     </section>
@@ -302,7 +321,7 @@ cd tandem
 open dist/Tandem.app</pre><button class="pill light" id="copy">Copy</button></div>
       <div class="three keys">
         <div><kbd>⌃ Space</kbd><p>Open or close Tandem</p></div>
-        <div><kbd>⌘ D</kbd><p>Talk. Hold it and let go to send, or tap to keep listening</p></div>
+        <div><kbd>Right ⌘</kbd><p>Hold to talk from any app, and let go to send. With the panel in front, ⌘D works too</p></div>
         <div><kbd>Esc Esc</kbd><p>Stop what it’s doing</p></div>
       </div>
       <p class="fine">Tandem is an early release. Results depend on your model and the app you’re using. The demos on this page are simulations. <a href="https://github.com/xandertaylorx/tandem#current-limits">Read the current limitations ↗</a></p>

@@ -21,6 +21,14 @@ public actor ClaudeCodeProvider: ModelProvider {
         if process?.isRunning == true, sent == 0, system == self.system { return }
         self.system = system
         try start()
+        prime()
+    }
+
+    /// The first request of a conversation is slow because nothing has read the instructions yet. One tiny
+    /// request ahead of time means the user's first is as quick as the rest. Its answer is thrown away.
+    private func prime() {
+        stale += 1
+        process?.send(["type": "user", "message": ["role": "user", "content": [["type": "text", "text": "Connection check. Reply only: done"]]]])
     }
 
     private func start() throws {
@@ -41,7 +49,7 @@ public actor ClaudeCodeProvider: ModelProvider {
     }
 
     public func stream(_ turn: Turn) async throws -> AsyncThrowingStream<String, Error> {
-        if process?.isRunning != true || sent > 600_000 {
+        if process?.isRunning != true || sent > 300_000 {
             forgotten = sent > 0
             try start()
         }
@@ -124,6 +132,6 @@ public actor ClaudeCodeProvider: ModelProvider {
     public func shutdown() { stop() }
     public func takeForgotten() -> Bool {
         defer { forgotten = false }
-        return forgotten || sent > 600_000 || process?.isRunning != true
+        return forgotten || sent > 300_000 || process?.isRunning != true
     }
 }

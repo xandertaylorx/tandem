@@ -1,13 +1,14 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Notices when the person touches the mouse or keyboard. They always win: the agent waits
+/// Notices when the person clicks, types, scrolls or moves the mouse. They always win: the agent waits
 /// until they stop, and pressing Esc twice ends the task.
 @MainActor
 final class UserInput {
     private var monitors: [Any] = []
     private var lastInput = Date.distantPast
     private var lastEscape = Date.distantPast
+    private var lastMove = Date.distantPast
     private var travel: CGFloat = 0
     private var travelStart = Date.distantPast
     /// A model response can arrive long after the one-second busy interval expired.
@@ -44,14 +45,18 @@ final class UserInput {
             // A nudged desk is not an intervention; a deliberate move is.
             if Date().timeIntervalSince(travelStart) > 0.5 { travel = 0; travelStart = Date() }
             travel += abs(e.deltaX) + abs(e.deltaY)
-            if travel < 16 { return }
+            // Moving the pointer changes nothing on the screen, and most actions do not need it.
+            if travel >= 16 { lastMove = Date() }
+            return
         }
-        if e.type != .mouseMoved { interaction &+= 1 }
+        interaction &+= 1
         revision &+= 1
         lastInput = Date()
     }
 
-    var busy: Bool { Date().timeIntervalSince(lastInput) < 1.0 }
+    var busy: Bool { Date().timeIntervalSince(lastInput) < 0.6 }
+    /// The pointer is in the person's hand right now.
+    var moving: Bool { Date().timeIntervalSince(lastMove) < 0.3 }
 
     /// Moving the pointer over to the approval button is expected. A click, key or scroll
     /// in another app is a real intervention and still invalidates the proposed action.

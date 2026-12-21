@@ -24,6 +24,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         func use(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.withLock { request = r } }
         /// Tandem's own voice would otherwise come back in through the microphone.
         func mute(_ on: Bool) { lock.withLock { muted = on } }
+        func end() { lock.withLock { request?.endAudio() } }
         func append(_ b: AVAudioPCMBuffer) { lock.withLock { if !muted { request?.append(b) } } }
     }
 
@@ -47,6 +48,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var held = false
     private var heldWords = ""
     private var releasePending = false
+    /// The recognizer has nothing more to add to what was said.
+    private var complete = false
     private var releaseTask: Task<Void, Never>?
 
     override init() { super.init(); synth.delegate = self }
@@ -113,6 +116,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func listen() {
         pause?.cancel()
         round += 1
+        complete = false
         let mine = round
         task?.cancel()
         partial = heldWords
@@ -131,6 +135,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                         let words = self.heldWords.isEmpty ? text : self.heldWords + " " + text
                         if words != self.partial { self.heard(words) }
                     }
+                    if ended { self.complete = true }
                     // Recognition ends by itself after long silences; begin again.
                     if ended && !self.releasePending {
                         Task {
@@ -154,21 +159,22 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             onCorrection?()
         }
         guard !releasePending else { return }
-        let action = Instant.parse(text)
+        let plan = Instant.plan(text) { Apps.find($0) != nil }, action = plan?.first
         let urgent = action == .stop || ["pause", "hold on", "pause task"].contains(normalized)
         guard !held || urgent else { return }
         // Dictation and replacements need a full pause. A partial phrase must never be committed as an edit.
-        let quick: Bool
+        let wait: Int
         switch action {
-        case .showNumbers, .clickLabel, .markLabel: quick = true
+        case .showNumbers, .openApp, .quitApp, .grid: wait = 260
+        case .clickLabel, .markLabel: wait = 300
         case .run(let commands):
-            quick = commands.allSatisfy { command in
-                switch command { case .scroll, .clear: return true; default: return false }
-            }
-        default: quick = false
+            wait = commands.allSatisfy { command in
+                switch command { case .scroll, .clear, .media: return true; default: return false }
+            } ? 180 : commands.allSatisfy { if case .key = $0 { return true } else { return false } } ? 260 : 650
+        default: wait = Instant.unfinished(normalized) ? 1000 : 480
         }
         pause = Task {
-            try? await Task.sleep(for: .milliseconds(urgent ? 100 : quick ? 320 : 750))
+            try? await Task.sleep(for: .milliseconds(urgent ? 80 : wait))
             guard !Task.isCancelled, listening else { return }
             flush()
             if listening { listen() }
@@ -197,7 +203,10 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let mine = session
         releaseTask?.cancel()
         releaseTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
+            // The last word is often still on its way. Leave as soon as the recognizer says that was all.
+            try? await Task.sleep(for: .milliseconds(60))
+            feed.end()
+            for _ in 0..<29 where !complete && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
             guard !Task.isCancelled, session == mine, listening else { return }
             let text = partial
             stop()

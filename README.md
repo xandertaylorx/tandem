@@ -8,7 +8,7 @@ It is an independent, open-source take on the idea behind ChatGPT's Skydive. It 
 
 Read the [Skydive feature comparison and implementation notes](SKYDIVE.md) for sources, architectural differences and current limits.
 
-![Circles, boxes, arrows, highlights, notes and handwriting drawn by Tandem](docs/drawing.png)
+![Circles, boxes, arrows, highlights, notes and a card drawn by Tandem](docs/drawing.jpg)
 
 ## Use the model you have
 
@@ -31,10 +31,11 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Teaches**: turn on "Show me how instead" under ⋯ and it points out each step, then waits for you to do it.
 - **Watches**: ask it to tell you when something happens, or to react when it does.
 - **Plays**: 2048, or rock paper scissors on camera with a countdown, a random pick and a running score.
-- **Talks**: hold ⌘D while you speak and let go to send, or tap it to keep listening. Speech is recognized on your Mac. Simple commands run as you finish saying them.
-- **Takes corrections**: type or speak while it works and it changes course.
+- **Talks**: hold the right ⌘ key in any app while you speak and let go to send, even while Tandem is working. With the panel in front, ⌘D does the same, and a tap keeps it listening. Speech is recognized on your Mac. Simple commands run as you finish saying them.
+- **Takes corrections**: type or speak while it works and it changes course. Start with "and then" to add a step without interrupting.
+- **Explains**: ask how something works and it draws a tidy diagram on a clean board, laid out by the app.
 - **Remembers**: standing instructions, plus anything you ask it to remember.
-- **Works without a model** for everyday things: "scroll down", "open Notes", "click Save", "next tab", "show numbers".
+- **Works without a model** for everyday things: "scroll down", "open Notes and close Safari", "click Save", "next tab", "turn it up", "search YouTube for lo-fi".
 
 ## Try it by voice or text
 
@@ -60,22 +61,30 @@ Many computer-use tools take a screenshot, send it, wait, act once and repeat. T
 2. **Structure before pixels.** Controls are read from the accessibility tree as a short numbered list. Later turns send only what changed. Where apps expose little, text is recognized on the device. In games, video and drawing apps the model gets a short run of frames each turn, so it can see movement. Elsewhere a picture is sent only when it asks or is watching for something. You can also choose always or never.
 3. **Actions stream.** The model answers in one-line commands and each runs as soon as its line arrives, while the rest is still being written.
 4. **Direct presses.** Controls are pressed through Accessibility where possible, which is instant and leaves your pointer alone.
-5. **Everything stays warm.** The model connection and the screen feed open with the panel.
+5. **Everything stays warm.** The model connection and the screen feed open with the panel. With a Claude subscription, each new conversation starts with one tiny request, which counts towards your plan, so your first real one is not slow.
+6. **One reply where one will do.** When the outcome is predictable, the model finishes in the same reply instead of taking another turn to check.
 
-The following numbers come from earlier runs on an M1 Pro with 16 GB. They predate the changes described in the feature comparison.
+Measured on 21 December 2026 on an M1 Pro, with Claude Haiku 5.5 through a Claude subscription. "Before" is version 0.1.
 
-| Step | Time |
-| --- | --- |
-| Read the screen, once warm | 19–77 ms |
-| Recognize text in an app with few controls | about 60 ms |
-| "save" or "type …", no model | 54–64 ms |
-| "click 7", no model, pointer travel included | 458 ms |
-| "circle the Multiply button", `qwen3:4b-instruct` on Ollama | 1.7 s to the first action, 1.9 s in all |
-| "where do I turn on dark mode? show me", Claude Haiku | 1.3 s to the first action, 2.0 s in all |
-| "open a funny cat video on youtube", from its search page, Claude Haiku | 1.9 s to the first action, 4.1 s in all |
-| One move in 2048, Claude Haiku | about 2.5 s |
+In the app, start to finish:
 
-These are single runs, not a benchmark.
+| Request | Before | Now |
+| --- | --- | --- |
+| "close calculator" | 12.4 s | 0.12–0.15 s, no model |
+| "I do not need Calculator any more, shut it" | not measured | 1.5 s |
+| Read a web page with 132 controls | not measured | 0.19–0.23 s |
+
+At the model connection, from sending the request to the end of the reply. Medians of three runs with the same 90-control screen. App response time is not included:
+
+| Request | Before | Now |
+| --- | --- | --- |
+| "click Bluetooth", as the first request | 2.3 s | 1.1 s |
+| "close this window" | 1.2 s, then a second turn to finish | 0.9 s |
+| "turn on dark mode then export it" | 1.0 s, then a second turn to finish | 0.9 s |
+| "draw how the water cycle works" | 2.7 s | 1.2 s |
+| "where is export? show me" | 0.9 s | 1.2 s, now with a spoken answer |
+
+These are small samples, not a benchmark.
 
 ## Install
 
@@ -95,7 +104,8 @@ If you have a signing certificate the script uses it, and macOS remembers your p
 | Keys | |
 | --- | --- |
 | ⌃Space | Open or close Tandem (can be changed in Settings) |
-| ⌘D | Talk: hold and let go to send, or tap to keep listening |
+| Right ⌘ | Hold to talk from any app, and let go to send |
+| ⌘D | The same with the panel in front, or tap to keep listening |
 | Esc Esc | Stop |
 
 Drag the panel to the top left, center or right.
@@ -104,7 +114,7 @@ Drag the panel to the top left, center or right.
 
 ![Tandem asking before it clicks Send](docs/approval.png)
 
-- **You always win.** Move the mouse or type and Tandem pauses, then looks again before going on.
+- **You always win.** Click, scroll or type and Tandem pauses, then looks again before going on. Moving the mouse only holds up drags and drawing. Opening or closing an app, opening a link and media keys carry on, because they do not depend on what you are doing.
 - **Review prompts** cover recognized actions such as sending, deleting, paying, granting access and running commands. Tandem also asks before saving a memory or expanding capture to a whole display. Unlabelled or unusually named controls can escape detection.
 - **Private apps** include known password managers and permission agents. You can add your own private apps. Tandem masks recognized password fields in pictures and blocks typing into detected secure fields.
 - **Text on the screen is treated as content, not instructions.** No model follows that perfectly, so stay close when it is working with pages or messages from people you don't know.
@@ -115,6 +125,7 @@ Cloud models can receive your requests, transcribed speech, control labels, valu
 
 - This is an early version. A Claude subscription has been through real tasks on Haiku: opening a video, writing a formatted note, playing 2048. ChatGPT has only had a short run.
 - Rock paper scissors has been played to the end against a moving cartoon player, with every hand read correctly. It has not yet been played against a real person with this version.
+- The voice changes in 0.2 (quicker sending, and right ⌘ from any app) have not yet been tested with live speech.
 - Voice works with a live microphone, but it hears everyone in the room. Hold ⌘D rather than tapping it if others are talking.
 - General visual watches use model turns when the screen changes. The simple “watch for text” command runs locally.
 - Small local models handle single steps well and long tasks badly. In one test a 4B model said it had finished a sum it had not done. Use a larger model for anything with several steps.

@@ -69,6 +69,7 @@ h3{font-size:16px;font-weight:500}
 
 .three{display:grid;grid-template-columns:repeat(3,1fr);margin:44px calc(-1 * var(--gutter)) 0}.three.top{margin-top:0}.three p{color:var(--quiet);max-width:26em}
 .three>div{padding-inline:var(--gutter)}.three>div+div{border-left:1px solid var(--line)}
+.shot{margin:0}.shot img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--line)}.shot figcaption{margin-top:12px;font-size:14px;color:var(--quiet)}
 .fine{margin-top:32px;font-size:14px;color:var(--quiet);max-width:56em}
 .ask{height:330px;border-radius:16px}.ask .panel{top:50%;translate:-50% -50%}
 .code{position:relative;background:var(--stone);border-radius:16px}.code pre{font:15px/2 var(--mono);padding:30px 32px;overflow-x:auto}.code .pill{position:absolute;right:14px;top:14px}

@@ -1,12 +1,12 @@
 # Skydive research and Tandem implementation notes
 
-Reviewed on 18 December 2026. This comparison covers the publicly described desktop experience. The Tandem column describes the source code. The changes in this revision have not been built, run or benchmarked.
+Reviewed on 18 December 2026, updated for version 0.2 on 21 December. This comparison covers the publicly described desktop experience. The Tandem column describes the source code. Timings and how they were taken are in the [README](README.md#why-it-is-quick).
 
 ## What a session can do
 
 | Capability | Skydive | Tandem on macOS |
 | --- | --- | --- |
-| Start and steer | Open from the desktop app or a shortcut, speak or type, and correct a task in progress. Speech can trigger work mid-sentence. [Product overview](https://openai.com/index/meet-skydive/) | Floating panel, configurable shortcut, tap or hold ⌘D, on-device transcription, corrections while working, and explicit Pause and Resume. A spoken correction can pause a task as soon as the recognizer picks up its first words. |
+| Start and steer | Open from the desktop app or a shortcut, speak or type, and correct a task in progress. Speech can trigger work mid-sentence. [Product overview](https://openai.com/index/meet-skydive/) | Floating panel, configurable shortcut, tap or hold ⌘D, or hold the right ⌘ key in any app, on-device transcription, corrections while working, and explicit Pause and Resume. A spoken correction can pause a task as soon as the recognizer picks up its first words. |
 | Understand the screen | A continuous desktop video feed lets the model track changes during actions. [How Skydive works](https://openai.com/index/meet-skydive/) | ScreenCaptureKit supplies local frames. Accessibility provides controls and selected text. Vision reads text in the visible region. Image-capable models can receive ordered groups of JPEGs. A local text watch can wait for a status without repeated model turns. |
 | Operate apps | Navigate between apps, click, type, scroll and edit a document as the user gives feedback. [ChatGPT Learn](https://learn.chatgpt.com/docs/features/skydive) | Direct Accessibility presses, keyboard shortcuts, menus, fill, scroll, press and hold, drag, app launch and web navigation. Use a numbered control or a nested grid for precise targeting. |
 | Edit and create | The launch demonstrations included formatting email, drawing a diagram, using Illustrator, finding a moment in a video and playing games. [CNET demonstration chapters](https://www.youtube.com/watch?v=gFV1engMDMM) | Select a unique phrase for formatting, replace just that phrase, or draw a path with an app's active tool. Video and camera tasks depend on sampled frames and model speed. |
