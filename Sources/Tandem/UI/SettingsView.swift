@@ -17,7 +17,7 @@ struct SettingsView: View {
             PermissionSettings(settings: settings).tabItem { Label("Permissions", systemImage: "lock.shield") }.tag("permissions")
             FeedbackSettings(settings: settings, journal: journal).tabItem { Label("Feedback", systemImage: "text.bubble") }.tag("feedback")
         }
-        .frame(width: 500, height: 420)
+        .frame(width: 500, height: 420).tint(Look.accent)
     }
 }
 
@@ -126,13 +126,72 @@ struct ModelPicker: View {
     }
 }
 
+/// Set by pressing it, so it works with any keyboard.
+struct TalkKeyRow: View {
+    @ObservedObject var settings: Settings
+    @State private var monitor: Any?
+    @State private var modifier: UInt16?
+    @State private var hint = ""
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                Text(settings.choosingTalkKey ? "Press a key…" : settings.talkKey.name).foregroundStyle(.secondary)
+                Button(settings.choosingTalkKey ? "Cancel" : "Change…") { if settings.choosingTalkKey { finish() } else { begin() } }
+            }
+        } label: {
+            Text("Hold to talk")
+            if !hint.isEmpty { Text(hint) } else if settings.talkKeyTaken { Text("Something else is using that key. Choose another.") }
+        }
+        .onDisappear(perform: finish)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in if settings.choosingTalkKey { finish() } }
+    }
+
+    private func begin() {
+        hint = "Any F key, End, Page Down, a combination such as ⌥Space, or ⌘, ⌥ or Ctrl by itself. Esc cancels."
+        settings.choosingTalkKey = true
+        modifier = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { e in
+            MainActor.assumeIsolated { take(e) }
+            return nil
+        }
+    }
+
+    private func take(_ e: NSEvent) {
+        let flags = CGEventFlags(rawValue: UInt64(e.modifierFlags.rawValue))
+        if e.type == .keyDown {
+            modifier = nil
+            if e.keyCode == 53 { finish(); return }
+            guard let k = TalkKey(key: e.keyCode, modifiers: flags, typed: e.charactersIgnoringModifiers ?? "") else {
+                hint = "That key is needed for typing. Add ⌘, ⌥ or Ctrl to it, or choose another."
+                return
+            }
+            choose(k)
+        } else if let k = TalkKey(modifier: e.keyCode), k.pressed(code: e.keyCode, flags: flags) {
+            // It may be the start of a combination, so wait for it to come up.
+            modifier = e.keyCode
+        } else if let code = modifier, code == e.keyCode, let k = TalkKey(modifier: code) {
+            choose(k)
+        } else { modifier = nil }
+    }
+
+    private func choose(_ k: TalkKey) { settings.talkKey = k; finish() }
+
+    private func finish() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        hint = ""
+        if settings.choosingTalkKey { settings.choosingTalkKey = false }
+    }
+}
+
 struct BehaviorSettings: View {
     @ObservedObject var settings: Settings
     var body: some View {
         Form {
             Section {
                 Picker("Open with", selection: $settings.shortcut) { ForEach(Shortcut.all) { Text($0.id).tag($0.id) } }
-                Picker("Hold to talk", selection: $settings.talkKey) { ForEach(TalkKey.allCases) { Text($0.title).tag($0) } }
+                TalkKeyRow(settings: settings)
                 Picker("Action speed", selection: $settings.speed) {
                     Text("Deliberate").tag(ActionSpeed.deliberate); Text("Balanced").tag(ActionSpeed.balanced); Text("Fast").tag(ActionSpeed.fast)
                 }

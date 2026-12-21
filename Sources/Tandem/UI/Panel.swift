@@ -76,6 +76,8 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         voice.onUtterance = { [weak self] heard in self?.spoke = true; self?.agent.submit(heard) }
         voice.names = { [weak agent] in await agent?.names() ?? [] }
         // Published values change just after these run.
+        settings.$talkKey.map { _ in () }.merge(with: settings.$choosingTalkKey.map { _ in () }).receive(on: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.claimTalkKey() } }.store(in: &watching)
         voice.$listening.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
         agent.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
         // Clicking into another app means the panel is done with.
@@ -170,29 +172,48 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     private var talkHold: Task<Void, Never>?
     private var talkingAnywhere = false
     private func talkAnywhere(_ e: NSEvent) {
-        let held = e.type == .flagsChanged && settings.talkKey.pressed(code: e.keyCode, flags: CGEventFlags(rawValue: UInt64(e.modifierFlags.rawValue)))
-        if held {
-            talkHold?.cancel()
-            talkHold = Task {
-                try? await Task.sleep(for: .milliseconds(160))
-                guard !Task.isCancelled, !voice.listening else { return }
-                talkingAnywhere = true
-                if !panel.isVisible {
-                    summoned = true
-                    tucked = false
-                    compact = true
-                    place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
-                    panel.orderFrontRegardless()
-                    agent.warm()
-                }
-                await voice.start(pushToTalk: true)
-            }
-        } else if e.type != .keyUp {
-            talkHold?.cancel()
-            guard talkingAnywhere else { return }
-            talkingAnywhere = false
-            if e.type == .keyDown { voice.stop() } else { voice.release() }
+        guard !settings.choosingTalkKey else { return }
+        if e.type == .flagsChanged, settings.talkKey.pressed(code: e.keyCode, flags: CGEventFlags(rawValue: UInt64(e.modifierFlags.rawValue))) {
+            beginTalk(after: 160)
+        } else if e.type != .keyUp, settings.talkKey.isModifier {
+            endTalkHold(cancelled: e.type == .keyDown)
         }
+    }
+
+    private func beginTalk(after wait: Int) {
+        talkHold?.cancel()
+        talkHold = Task {
+            try? await Task.sleep(for: .milliseconds(wait))
+            guard !Task.isCancelled, !voice.listening else { return }
+            talkingAnywhere = true
+            if !panel.isVisible {
+                summoned = true
+                tucked = false
+                compact = true
+                place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+                panel.orderFrontRegardless()
+                agent.warm()
+            }
+            await voice.start(pushToTalk: true)
+        }
+    }
+
+    private func endTalkHold(cancelled: Bool) {
+        talkHold?.cancel()
+        guard talkingAnywhere else { return }
+        talkingAnywhere = false
+        if cancelled { voice.stop() } else { voice.release() }
+    }
+
+    /// A key that is not a modifier has to be claimed, or it would also do its usual job in the app in front.
+    private var talkHotKey: HotKey?
+    private func claimTalkKey() {
+        talkHotKey = nil
+        settings.talkKeyTaken = false
+        guard !settings.choosingTalkKey, !settings.talkKey.isModifier else { return }
+        talkHotKey = HotKey(settings.talkKey, pressed: { [weak self] in MainActor.assumeIsolated { self?.beginTalk(after: 0) } },
+                            released: { [weak self] in MainActor.assumeIsolated { self?.endTalkHold(cancelled: false) } })
+        settings.talkKeyTaken = talkHotKey == nil
     }
 
     private func endTalk(_ event: NSEvent) {
@@ -321,18 +342,22 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     }
 }
 
-/// Paper in light mode, ink in dark mode, and one colour that always means Tandem.
+/// Warm paper and soft ink, one clay colour that always means Tandem, and a serif for words that are read.
 enum Look {
-    private static func pair(_ light: NSColor, _ dark: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+    private static func pair(_ light: UInt32, _ dark: UInt32, _ a: CGFloat = 1, _ b: CGFloat = 1) -> Color {
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? tone(dark, b) : tone(light, a) })
     }
-    static let surface = pair(NSColor(red: 0.992, green: 0.988, blue: 0.988, alpha: 1), NSColor(red: 0.098, green: 0.094, blue: 0.09, alpha: 1))
-    static let text = pair(NSColor(white: 0.06, alpha: 1), NSColor(white: 0.96, alpha: 1))
-    static let quiet = pair(NSColor(white: 0.4, alpha: 1), NSColor(white: 0.66, alpha: 1))
-    static let line = pair(NSColor(white: 0, alpha: 0.09), NSColor(white: 1, alpha: 0.13))
-    static let wash = pair(NSColor(white: 0, alpha: 0.06), NSColor(white: 1, alpha: 0.1))
-    static let problem = pair(NSColor(red: 0.74, green: 0.14, blue: 0.1, alpha: 1), NSColor(red: 1, green: 0.6, blue: 0.55, alpha: 1))
-    static let cursor = pair(NSColor(red: 0.95, green: 0.6, blue: 0.05, alpha: 1), NSColor(red: 1, green: 0.76, blue: 0.2, alpha: 1))
+    static func tone(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: alpha)
+    }
+    static let surface = pair(0xFAF9F5, 0x1F1E1D)
+    static let text = pair(0x141413, 0xFAF9F5)
+    static let quiet = pair(0x6B6860, 0xB0AEA5)
+    static let line = pair(0x141413, 0xFAF9F5, 0.1, 0.12)
+    static let wash = pair(0x141413, 0xFAF9F5, 0.06, 0.09)
+    static let problem = pair(0xA8341F, 0xF0917C)
+    static let accent = pair(0xD97757, 0xD97757)
+    static func words(_ size: CGFloat) -> Font { .system(size: size, design: .serif) }
 }
 
 /// One line. Replies appear on the screen itself, so it only grows for a decision, a problem or a long answer.
@@ -358,11 +383,12 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             if away { handle } else if small { bubble } else { full.frame(width: 380).transition(.opacity) }
         }
-        .background(shape.fill(Look.surface).shadow(color: .black.opacity(small || away ? 0.2 : 0.14), radius: away ? 2 : small ? 9 : 14, y: away ? 1 : small ? 3 : 5))
+        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
+            .shadow(color: .black.opacity(small || away ? 0.16 : 0.13), radius: away ? 2 : small ? 9 : 15, y: away ? 1 : small ? 3 : 5))
         .overlay(shape.strokeBorder(Look.line))
         .clipShape(shape.inset(by: -20))
-        .animation(still ? nil : .spring(duration: 0.32, bounce: 0.15), value: small)
-        .animation(still ? nil : .spring(duration: 0.3, bounce: 0.1), value: away)
+        .animation(still ? nil : .spring(duration: 0.42, bounce: 0.28), value: small)
+        .animation(still ? nil : .spring(duration: 0.4, bounce: 0.24), value: away)
         .padding(.horizontal, away ? 3 : 20).padding(.bottom, away ? 6 : 20).padding(.top, away ? 2 : 20)
         // The margin counts too, or the panel would open out from under the pointer and close again.
         .contentShape(Rectangle()).onHover(perform: controller.hover)
@@ -378,7 +404,7 @@ struct PanelView: View {
     /// All that is left while Tandem is not being used.
     private var handle: some View {
         Button(action: controller.show) {
-            Capsule().fill(Look.cursor).frame(width: 26, height: 3).frame(width: Self.handleWidth, height: 9).contentShape(Rectangle())
+            Capsule().fill(Look.accent).frame(width: 26, height: 3).frame(width: Self.handleWidth, height: 9).contentShape(Rectangle())
         }
         .buttonStyle(.plain).transition(.opacity).help("Tandem").accessibilityLabel("Open Tandem")
     }
@@ -387,7 +413,7 @@ struct PanelView: View {
     private var bubble: some View {
         Button(action: controller.expand) {
             HStack(spacing: 7) {
-                SecondCursor(phase: agent.phase, listening: false, level: 0)
+                TandemMark(phase: agent.phase)
                 VoiceBars(level: voice.listening ? voice.level : 0, on: voice.listening)
             }
             .frame(width: Self.bubbleWidth, height: 36).contentShape(Capsule())
@@ -406,17 +432,17 @@ struct PanelView: View {
         }
     }
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .circular) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .circular) }
 
     private var bar: some View {
         HStack(spacing: 6) {
-            SecondCursor(phase: agent.phase, listening: voice.listening, level: voice.level)
+            TandemMark(phase: agent.phase, listening: voice.listening, level: voice.level)
             TextField("", text: $controller.draft)
-                .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(Look.text).focused($focused).onSubmit(controller.send)
+                .textFieldStyle(.plain).font(Look.words(16)).foregroundStyle(Look.text).focused($focused).onSubmit(controller.send)
                 .background(alignment: .leading) {
                     // The empty field doubles as the status line.
                     if controller.draft.isEmpty {
-                        Text(prompt).font(.system(size: 15)).foregroundStyle(Look.quiet).lineLimit(1)
+                        Text(prompt).font(Look.words(16)).foregroundStyle(Look.quiet).lineLimit(1)
                             .truncationMode(voice.listening ? .head : .tail).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -424,7 +450,7 @@ struct PanelView: View {
             // While it works, only what you might need in a hurry.
             if !agent.running { more }
             Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                .buttonStyle(RoundButton(solid: voice.listening, bare: true)).help("Talk (⌘D here, or hold \(settings.talkKey.title.prefix(1).lowercased() + settings.talkKey.title.dropFirst()) in any app)")
+                .buttonStyle(RoundButton(solid: voice.listening, bare: true)).help("Talk (⌘D here, or hold \(settings.talkKey.name) in any app)")
                 .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             if agent.running {
                 if agent.canPause || agent.phase == .suspended {
@@ -441,7 +467,7 @@ struct PanelView: View {
                     .buttonStyle(RoundButton(solid: true)).help("Stop (Esc twice)").accessibilityLabel("Stop")
             }
         }
-        .padding(.leading, 12).padding(.trailing, 8).frame(height: 44)
+        .padding(.leading, 12).padding(.trailing, 9).frame(height: 48)
     }
 
     private var more: some View {
@@ -503,15 +529,15 @@ struct PanelView: View {
     }
 
     private func note(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(color).textSelection(.enabled)
+        Text(text).font(Look.words(15)).lineSpacing(4).foregroundStyle(color).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 40).padding(.trailing, 18).padding(.bottom, 16)
+            .padding(.leading, 44).padding(.trailing, 20).padding(.bottom, 18)
     }
 
     private func question(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ScrollView {
-                Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Look.text)
+                Text(text).font(Look.words(15)).lineSpacing(4).foregroundStyle(Look.text)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
@@ -519,25 +545,7 @@ struct PanelView: View {
                 Button("Don’t") { agent.decide(false) }.buttonStyle(PillButton(solid: false))
             }
         }
-        .padding(.leading, 40).padding(.trailing, 18).padding(.bottom, 16)
-    }
-}
-
-/// Tandem's own cursor, sitting in the panel: still when idle, breathing while it works, swelling with your voice.
-struct SecondCursor: View {
-    let phase: Agent.Phase
-    let listening: Bool
-    let level: Float
-    @Environment(\.accessibilityReduceMotion) private var still
-    private var busy: Bool { phase == .thinking || phase == .acting || phase == .watching }
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !busy || still)) { t in
-            let wave = busy && !still ? sin(t.date.timeIntervalSinceReferenceDate * 4) : 0
-            Image(systemName: "cursorarrow").font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Look.cursor).opacity(phase == .paused ? 0.4 : 0.85 + 0.15 * wave)
-                .scaleEffect(listening ? 1 + CGFloat(min(level, 1)) * 0.35 : 1 + 0.07 * wave)
-        }
-        .frame(width: 22, height: 22).animation(.easeOut(duration: 0.1), value: level).accessibilityHidden(true)
+        .padding(.leading, 44).padding(.trailing, 20).padding(.bottom, 18)
     }
 }
 
@@ -549,7 +557,7 @@ struct VoiceBars: View {
     var body: some View {
         HStack(spacing: 2.5) {
             ForEach(0..<5, id: \.self) { i in
-                Capsule().fill(on ? Look.text : Look.quiet).opacity(on ? 1 : 0.5)
+                Capsule().fill(on ? Look.accent : Look.quiet).opacity(on ? 1 : 0.5)
                     .frame(width: 3, height: 3 + 15 * CGFloat(min(level * 1.6, 1)) * Self.shape[i])
                     .animation(.easeOut(duration: 0.09 + Double(i % 3) * 0.03), value: level)
             }
@@ -572,7 +580,7 @@ struct RoundButton: ButtonStyle {
     var bare = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.foregroundStyle(solid ? Look.surface : bare ? Look.quiet : Look.text)
-            .frame(width: 28, height: 28).background(solid ? Look.text : bare ? .clear : Look.wash, in: Circle())
+            .frame(width: 28, height: 28).background(solid ? Look.accent : bare ? .clear : Look.wash, in: Circle())
             .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Circle())
     }
 }

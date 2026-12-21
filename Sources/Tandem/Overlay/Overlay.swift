@@ -153,6 +153,7 @@ final class Overlay {
         let (screen, bounds) = here()
         var b = Bubble(text, scale: Bubble.scale(bounds))
         b.stays = stays
+        b.from = subject.map { CGPoint(x: $0.midX, y: $0.midY) }
         let clutter = await look(at: screen, bounds)
         guard !Task.isCancelled else { return }
         b.origin = spot(for: b.size, on: bounds, clutter, current: model.bubble?.rect)
@@ -733,7 +734,7 @@ struct OverlayView: View {
     }
 }
 
-enum Palette { static let accent = Color(red: 1, green: 0.76, blue: 0.2) }
+enum Palette { static let accent = Color(nsColor: Look.tone(0xD97757)) }
 
 /// Cards drawn over live video need to read against anything.
 struct PinView: View {

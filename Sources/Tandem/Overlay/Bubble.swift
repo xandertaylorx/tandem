@@ -15,11 +15,17 @@ struct Bubble: Identifiable, Equatable {
     var dark = false
     /// A question stays until it is answered.
     var stays = false
+    /// What it is about. The first drop comes from there.
+    var from: CGPoint?
 
-    static let pad = CGSize(width: 16, height: 11)
+    static let pad = CGSize(width: 18, height: 12)
     static func scale(_ display: CGRect) -> CGFloat { Words.scale(display.width) > 1.3 ? 1.15 : 1 }
-    static func font(_ k: CGFloat) -> NSFont { .systemFont(ofSize: 15 * k) }
-    static func lineHeight(_ k: CGFloat) -> CGFloat { 21 * k }
+    private static let fonts: [NSFont] = [1, 1.15].map { k in
+        let plain = NSFont.systemFont(ofSize: 16 * k)
+        return plain.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: 16 * k) } ?? plain
+    }
+    static func font(_ k: CGFloat) -> NSFont { fonts[k > 1 ? 1 : 0] }
+    static func lineHeight(_ k: CGFloat) -> CGFloat { 23 * k }
 
     init(_ text: String, scale k: CGFloat) {
         self.text = text
@@ -71,25 +77,28 @@ struct BubbleView: View {
     /// Fixes the moment shown, for pictures.
     var moment: Double?
     @State private var finished = false
-    private var fill: Color { Color(bubble.dark ? .plate : .paper) }
-    private var text: Color { Color(bubble.dark ? .paper : .ink) }
-    @State private var shown = false
+    private var fill: Color { Color(nsColor: Look.tone(bubble.dark ? 0x1F1E1D : 0xFAF9F5)) }
+    private var text: Color { Color(nsColor: Look.tone(bubble.dark ? 0xFAF9F5 : 0x141413)) }
+    @Environment(\.accessibilityReduceMotion) private var still
+    /// How long the liquid takes to come to rest once the words are there.
+    private static let settle = 0.55
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: finished || !animate)) { t in
-            face(finished || !animate && moment == nil ? 1 : min(1, max(0, (moment ?? t.date.timeIntervalSince(bubble.started)) / bubble.typing)))
+            let rest = bubble.typing + Self.settle
+            face(finished || !animate && moment == nil ? rest : min(rest, max(0, moment ?? t.date.timeIntervalSince(bubble.started))))
         }
-        .scaleEffect(shown || !animate ? 1 : 0.92, anchor: .topLeading)
-        .opacity(shown || !animate ? 1 : 0)
-        .onAppear { withAnimation(.spring(duration: 0.28, bounce: 0.2)) { shown = true } }
+        .transition(.asymmetric(insertion: .identity, removal: .scale(scale: 0.7).combined(with: .opacity)))
         .task(id: bubble.id) {
-            try? await Task.sleep(for: .seconds(bubble.typing + 0.1))
+            try? await Task.sleep(for: .seconds(bubble.typing + Self.settle))
             if !Task.isCancelled { finished = true }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(bubble.text)
     }
 
-    private func face(_ progress: Double) -> some View {
+    private func face(_ now: Double) -> some View {
+        // The drop forms first, then the words begin.
+        let lead = still ? 0 : 0.16, progress = min(1, max(0, (now - lead) / (bubble.typing - lead * 0.5)))
         let k = bubble.scale, total = bubble.lines.reduce(0) { $0 + $1.count }
         // Letters fade in over the last few places instead of popping up one by one.
         let soft = 5.0, head = progress >= 1 ? Double(total) + soft : progress * (Double(total) + soft)
@@ -105,7 +114,9 @@ struct BubbleView: View {
         }.max() ?? 0
         // The next line opens up smoothly as the one before it ends.
         let opened = visible.dropFirst().reduce(1.0) { $0 + min(1, max(0, (head - Double($1.start)) / 4)) }
-        let shape = RoundedRectangle(cornerRadius: 17 * k, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 20 * k, style: .continuous)
+        let box = CGSize(width: max(8 * k, width) + Bubble.pad.width * 2 * k, height: (CGFloat(opened) * Bubble.lineHeight(k)) + Bubble.pad.height * 2 * k)
+        let resting = still || now >= bubble.typing + Self.settle
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(visible.enumerated()), id: \.offset) { _, row in
                 Text(ink(row.text, head - Double(row.start), soft)).font(Font(Bubble.font(k))).foregroundStyle(text)
@@ -114,9 +125,14 @@ struct BubbleView: View {
         }
         .frame(width: max(8 * k, width), height: CGFloat(opened) * Bubble.lineHeight(k), alignment: .topLeading)
         .padding(.horizontal, Bubble.pad.width * k).padding(.vertical, Bubble.pad.height * k)
-        .background(fill, in: shape).clipShape(shape)
-        .overlay(shape.strokeBorder(bubble.dark ? .white.opacity(0.12) : .black.opacity(0.08)))
-        .compositingGroup().shadow(color: .black.opacity(0.08), radius: 2, y: 1).shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+        .clipShape(shape)
+        .background(alignment: .topLeading) {
+            if resting { shape.fill(fill).overlay(sheen(shape)) } else {
+                Liquid(parts: liquid(box, now, progress, lines: CGFloat(opened)), color: fill, softness: 5 * k)
+                    .frame(width: box.width + Self.margin * 2, height: box.height + Self.margin * 2).offset(x: -Self.margin, y: -Self.margin)
+            }
+        }
+        .compositingGroup().shadow(color: .black.opacity(0.1), radius: 1.5, y: 0.5).shadow(color: .black.opacity(0.17), radius: 16, y: 6)
         .overlay(alignment: .topLeading) {
             if hovered {
                 Button(action: close) {
@@ -127,6 +143,37 @@ struct BubbleView: View {
             }
         }
         .frame(width: bubble.size.width, height: bubble.size.height, alignment: .topLeading)
+    }
+
+    private static let margin: CGFloat = 60
+
+    /// Light catching the top edge, as on the surface of water.
+    private func sheen(_ shape: RoundedRectangle) -> some View {
+        shape.strokeBorder(LinearGradient(colors: bubble.dark ? [.white.opacity(0.28), .white.opacity(0.07)] : [.white, .black.opacity(0.09)],
+                                          startPoint: .top, endPoint: .bottom))
+    }
+
+    /// The body, the drop it came from, and a swell that runs ahead of the words.
+    private func liquid(_ box: CGSize, _ now: Double, _ progress: Double, lines: CGFloat) -> [Liquid.Part] {
+        let k = bubble.scale, m = Self.margin
+        // Swells quickly, goes a little too far, and comes to rest.
+        func spring(_ t: Double) -> CGFloat { t <= 0 ? 0 : CGFloat(1 - exp(-9 * t) * cos(15 * t)) }
+        let grown = spring(now), ended = max(0, now - bubble.typing)
+        let wobble = CGFloat((ended > 0 ? exp(-7 * ended) : 1) * sin(now * 15)) * 2.2 * k
+        let w = max(4, box.width * min(1.05, 0.25 + 0.75 * grown) + wobble), h = max(4, box.height * grown - wobble)
+        let body = CGRect(x: m - wobble / 2, y: m + (box.height - h) / 2, width: w, height: h)
+        // From the side that faces what it is about.
+        let full = bubble.rect, about = bubble.from ?? CGPoint(x: full.minX - 40, y: full.maxY + 20)
+        let way = CGVector(dx: about.x - full.minX - box.width / 2, dy: about.y - full.minY - box.height / 2), far = max(1, hypot(way.dx, way.dy))
+        let reach = 1 / max(abs(way.dx / far) / (box.width / 2), abs(way.dy / far) / (box.height / 2), 0.001)
+        let gone = CGFloat(min(1, now / 0.42)), out = reach + 34 * k * (1 - gone) - 12 * k * gone
+        let start = CGPoint(x: m + box.width / 2 + way.dx / far * min(out, reach + 34 * k), y: m + box.height / 2 + way.dy / far * min(out, reach + 34 * k))
+        var parts: [Liquid.Part] = [.box(body, 20 * k), .drop(start, 9 * k * CGFloat(sin(.pi * min(1, now / 0.42 * 0.85 + 0.15))))]
+        // The front of the bubble leads the words and is drawn back in when they end.
+        // On later lines the words are no longer at the edge.
+        let swell = CGFloat(progress < 1 ? min(1, now / 0.2) : exp(-9 * ended)) * max(0, 2 - lines)
+        parts.append(.drop(CGPoint(x: body.maxX - 9 * k + 5 * k * swell, y: body.maxY - h * 0.5 + CGFloat(sin(now * 9)) * 4 * k), min(h * 0.42, 17 * k) * swell))
+        return parts
     }
 
     private func ink(_ line: String, _ head: Double, _ soft: Double) -> AttributedString {

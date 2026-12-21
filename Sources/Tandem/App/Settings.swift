@@ -37,7 +37,10 @@ final class Settings: ObservableObject {
     @Published var memory: [String] { didSet { save("memory", memory) } }
     @Published var blocked: [String] { didSet { save("blocked", blocked) } }
     @Published var shortcut: String { didSet { save("shortcut", shortcut) } }
-    @Published var talkKey: TalkKey { didSet { store.set(talkKey.rawValue, forKey: "talkKey") } }
+    @Published var talkKey: TalkKey { didSet { store.set(talkKey.saved, forKey: "talkKey") } }
+    /// A new talk key is being pressed, so the old one must not react.
+    @Published var choosingTalkKey = false
+    @Published var talkKeyTaken = false
     @Published var corner: String { didSet { store.set(corner, forKey: "corner") } }
     /// Writes conversations down so they can be looked back on. On unless switched off.
     @Published var journal: Bool { didSet { store.set(journal, forKey: "journal") } }
@@ -60,7 +63,7 @@ final class Settings: ObservableObject {
         memory = s.stringArray(forKey: "memory") ?? []
         blocked = s.stringArray(forKey: "blocked") ?? []
         shortcut = s.string(forKey: "shortcut") ?? "⌃Space"
-        talkKey = s.string(forKey: "talkKey").flatMap(TalkKey.init) ?? .either
+        talkKey = s.string(forKey: "talkKey").flatMap(TalkKey.init(saved:)) ?? .rightCommand
         corner = s.string(forKey: "corner") ?? "center"
         journal = s.object(forKey: "journal") as? Bool ?? true
         tucks = s.object(forKey: "tucks") as? Bool ?? true
@@ -144,22 +147,46 @@ enum Keychain {
     }
 }
 
-/// A system-wide shortcut. Needs no permission.
+/// A system-wide shortcut. Needs no permission, and the key does nothing else while it is taken.
 final class HotKey {
+    private static var count: UInt32 = 0
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private let id: UInt32
+    var number: UInt32 { id }
     private let action: () -> Void
+    private let released: (() -> Void)?
 
-    init(_ s: Shortcut, action: @escaping () -> Void) {
+    convenience init(_ s: Shortcut, action: @escaping () -> Void) { self.init(key: s.key, modifiers: s.modifiers, action: action)! }
+
+    /// Nil when the key is already taken.
+    convenience init?(_ k: TalkKey, pressed: @escaping () -> Void, released: @escaping () -> Void) {
+        let m = k.modifiers
+        self.init(key: Int(k.code), modifiers: (m.contains(.maskCommand) ? cmdKey : 0) | (m.contains(.maskControl) ? controlKey : 0)
+            | (m.contains(.maskAlternate) ? optionKey : 0) | (m.contains(.maskShift) ? shiftKey : 0), action: pressed, released: released)
+    }
+
+    private init?(key: Int, modifiers: Int, action: @escaping () -> Void, released: (() -> Void)? = nil) {
+        Self.count += 1
+        id = Self.count
         self.action = action
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, me in
-            let key = Unmanaged<HotKey>.fromOpaque(me!).takeUnretainedValue()
-            DispatchQueue.main.async { key.action() }
+        self.released = released
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, me in
+            let hot = Unmanaged<HotKey>.fromOpaque(me!).takeUnretainedValue()
+            var which = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &which)
+            // Every shortcut's handler sees every shortcut.
+            guard which.id == hot.id else { return OSStatus(eventNotHandledErr) }
+            let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+            DispatchQueue.main.async { if down { hot.action() } else { hot.released?() } }
             return noErr
-        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        RegisterEventHotKey(UInt32(s.key), UInt32(s.modifiers), EventHotKeyID(signature: 0x54414E44, id: 1),
-                            GetApplicationEventTarget(), 0, &ref)
+        }, 2, &specs, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        let status = RegisterEventHotKey(UInt32(key), UInt32(modifiers), EventHotKeyID(signature: 0x54414E44, id: id),
+                                         GetApplicationEventTarget(), 0, &ref)
+        if released != nil, status != noErr { return nil }
     }
 
     deinit {

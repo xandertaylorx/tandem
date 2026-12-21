@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import AVFoundation
 import SwiftUI
 import TandemCore
@@ -11,6 +12,7 @@ import TandemCore
 ///                        --journal <folder> writes the conversation down there
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
 ///   --echo <file>       play a file with echo cancelling off, then on, and print only how loud the microphone was
+///   --talk-key          check that a talk key is claimed, and that pressing and letting go are both noticed
 ///   --menu              print the options menu and check that choosing from it works
 ///   --rehearse <wav>...  play 16 kHz mono recordings through the voice code and print what would be sent
 ///   --draw-demo [secs]   draw one of everything
@@ -228,6 +230,23 @@ enum DevTools {
                     print("cancelling \(cancelling): quiet \(quiet), playing \(playing), device changes \(m.changes)")
                     try? await Task.sleep(for: .seconds(0.7))
                 }
+                exit(0)
+            }
+        case "--talk-key":
+            Task {
+                var seen: [String] = []
+                let k = TalkKey(key: 80, modifiers: [.maskControl, .maskAlternate, .maskShift, .maskCommand], typed: "")!
+                let other = HotKey(TalkKey(key: 90, modifiers: k.modifiers, typed: "")!, pressed: { seen.append("wrong key") }, released: { seen.append("wrong key") })
+                let hot = HotKey(k, pressed: { seen.append("down") }, released: { seen.append("up") })
+                for kind in [kEventHotKeyPressed, kEventHotKeyReleased] {
+                    var e: EventRef?
+                    CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, 0, &e)
+                    var id = EventHotKeyID(signature: 0x54414E44, id: hot?.number ?? 0)
+                    SetEventParameter(e, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id)
+                    SendEventToEventTarget(e, GetApplicationEventTarget())
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+                print("claimed \(hot != nil && other != nil), heard \(seen), second claim refused \(HotKey(k, pressed: {}, released: {}) == nil)")
                 exit(0)
             }
         case "--menu":
