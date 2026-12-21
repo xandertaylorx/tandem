@@ -11,21 +11,22 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var partial = ""
     @Published private(set) var level: Float = 0
     @Published var problem: String?
-    var onUtterance: ((String) -> Void)?
+    var onUtterance: ((Heard) -> Void)?
+    /// Names worth knowing about right now, such as the ones on the screen.
+    var names: @MainActor () async -> [String] = { [] }
     var onCorrection: (() -> Void)?
     /// Development only: sees exactly what the recognizer is given.
     var onAudio: ((AVAudioPCMBuffer) -> Void)?
 
-    /// The audio thread writes here while the main thread swaps requests.
+    /// The audio thread writes here while the main thread swaps ears.
     private final class Feed: @unchecked Sendable {
         private let lock = NSLock()
-        private var request: SFSpeechAudioBufferRecognitionRequest?
+        private var hear: (@Sendable (AVAudioPCMBuffer) -> Void)?
         private var muted = false
-        func use(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.withLock { request = r } }
+        func use(_ h: (@Sendable (AVAudioPCMBuffer) -> Void)?) { lock.withLock { hear = h } }
         /// Tandem's own voice would otherwise come back in through the microphone.
         func mute(_ on: Bool) { lock.withLock { muted = on } }
-        func end() { lock.withLock { request?.endAudio() } }
-        func append(_ b: AVAudioPCMBuffer) { lock.withLock { if !muted { request?.append(b) } } }
+        func append(_ b: AVAudioPCMBuffer) { lock.withLock { if !muted { hear?(b) } } }
     }
 
     private let feed = Feed()
@@ -38,7 +39,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         onChange: { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.deviceChanged() } } })
     private let recognizer = SFSpeechRecognizer(locale: .current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en_US"))
     private let synth = AVSpeechSynthesizer()
-    private var task: SFSpeechRecognitionTask?
+    private var ear: (any Ear)?
+    private var modern: Any?
+    private var prepared = false
+    /// How loud the room is by itself, and when somebody was last louder than that.
+    private var room: Float = 0.02
+    private var lastVoice = Date.distantPast
     private var pause: Task<Void, Never>?
     private var check: Task<Void, Never>?
     private var round = 0
@@ -48,8 +54,6 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var held = false
     private var heldWords = ""
     private var releasePending = false
-    /// The recognizer has nothing more to add to what was said.
-    private var complete = false
     private var releaseTask: Task<Void, Never>?
 
     override init() { super.init(); synth.delegate = self }
@@ -66,16 +70,20 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         starting = true
         defer { if session == mine { starting = false } }
         problem = nil
-        let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+        await warm()
         guard session == mine else { return }
         let allowed = await AVCaptureDevice.requestAccess(for: .audio)
         guard session == mine else { return }
         guard allowed else { deny("Microphone", "Privacy_Microphone"); return }
-        guard speech == .authorized else { deny("Speech Recognition", "Privacy_SpeechRecognition"); return }
-        guard let recognizer, recognizer.isAvailable else { problem = "Speech recognition is not available for your language."; return }
-        guard recognizer.supportsOnDeviceRecognition else {
-            problem = "On-device speech is not installed for your language. Turn on Dictation in System Settings › Keyboard."
-            return
+        if modern == nil {
+            let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
+            guard session == mine else { return }
+            guard speech == .authorized else { deny("Speech Recognition", "Privacy_SpeechRecognition"); return }
+            guard let recognizer, recognizer.isAvailable else { problem = "Speech recognition is not available for your language."; return }
+            guard recognizer.supportsOnDeviceRecognition else {
+                problem = "On-device speech is not installed for your language. Turn on Dictation in System Settings › Keyboard."
+                return
+            }
         }
         do { try microphone.start() } catch { problem = error.localizedDescription; return }
         listening = true
@@ -105,6 +113,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         onAudio?(buffer)
         level = loud
         loudest = max(loudest, loud)
+        // Steady noise such as music becomes the room after a few seconds. A voice comes and goes.
+        room = loud < room ? room + (loud - room) * 0.1 : min(room * 1.004 + 0.00002, 0.5)
+        if loud > max(0.03, room * 2.2) { lastVoice = Date() }
         if problem != nil, loud > 0.02 { problem = nil }
     }
 
@@ -113,42 +124,51 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         do { try microphone.start(); listen(); listenForSilence() } catch { stop(); problem = error.localizedDescription }
     }
 
+    /// Finds the better recognizer before it is needed.
+    func warm() async {
+        guard !prepared else { return }
+        prepared = true
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            modern = await ModernEar.prepare()
+            // Still arriving: look again next time.
+            if modern == nil { prepared = false }
+        }
+        #endif
+    }
+
     private func listen() {
         pause?.cancel()
         round += 1
-        complete = false
         let mine = round
-        task?.cancel()
+        ear?.cancel()
         partial = heldWords
-        let r = SFSpeechAudioBufferRecognitionRequest()
-        r.requiresOnDeviceRecognition = true
-        r.shouldReportPartialResults = true
-        r.contextualStrings = ["Photo Booth", "rock paper scissors", "circle", "highlight", "Tandem",
-                               "show grid", "click grid", "grid back", "show numbers", "select text", "watch for text"]
-        feed.use(r)
-        task = recognizer?.recognitionTask(with: r) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString, ended = error != nil || result?.isFinal == true
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.round == mine, self.listening else { return }
-                    if let text, !text.isEmpty {
-                        let words = self.heldWords.isEmpty ? text : self.heldWords + " " + text
-                        if words != self.partial { self.heard(words) }
-                    }
-                    if ended { self.complete = true }
-                    // Recognition ends by itself after long silences; begin again.
-                    if ended && !self.releasePending {
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(150))
-                            guard self.round == mine, self.listening, !self.releasePending else { return }
-                            if self.held { self.heldWords = self.partial } else { self.flush() }
-                            if self.listening { self.listen() }
-                        }
-                    }
-                }
+        let text: (String) -> Void = { [weak self] text in
+            guard let self, self.round == mine, self.listening else { return }
+            let words = self.heldWords.isEmpty ? text : self.heldWords + " " + text
+            if words != self.partial { self.heard(words) }
+        }
+        // Recognition ends by itself after long silences; begin again.
+        let end: () -> Void = { [weak self] in
+            Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let self, self.round == mine, self.listening, !self.releasePending else { return }
+                if self.held { self.heldWords = self.partial; self.listen() } else { self.flush() }
             }
         }
+        var next: (any Ear)?
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), let setup = modern as? ModernEar.Setup {
+            next = ModernEar(setup, names: Self.phrases, more: names, onText: text, onEnd: end)
+        }
+        #endif
+        if next == nil, let recognizer { next = ClassicEar(recognizer, names: Self.phrases, onText: text, onEnd: end) }
+        ear = next
+        feed.use(next?.hear)
     }
+
+    private static let phrases = ["Tandem", "Photo Booth", "rock paper scissors", "show grid", "click grid", "grid back", "show numbers",
+                                  "select text", "watch for text", "close this tab", "sketch me a"]
 
     private func heard(_ text: String) {
         partial = text
@@ -165,20 +185,33 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         // Dictation and replacements need a full pause. A partial phrase must never be committed as an edit.
         let wait: Int
         switch action {
-        case .showNumbers, .openApp, .quitApp, .grid: wait = 260
-        case .clickLabel, .markLabel: wait = 300
+        case .showNumbers, .openApp, .grid: wait = 320
+        // “Close this” may be the start of “close this tab and the next one”, and closing is hard to take back.
+        case .quitApp: wait = 550
+        case .clickLabel, .markLabel: wait = 400
         case .run(let commands):
             wait = commands.allSatisfy { command in
                 switch command { case .scroll, .clear, .media: return true; default: return false }
-            } ? 180 : commands.allSatisfy { if case .key = $0 { return true } else { return false } } ? 260 : 650
-        default: wait = Instant.unfinished(normalized) ? 1000 : 480
+            } ? 180 : commands.allSatisfy { if case .key = $0 { return true } else { return false } } ? 550 : 700
+        // People stop to think in the middle of a sentence. Half of one is worse than a slightly later whole one.
+        default: wait = Instant.unfinished(normalized) ? 1700 : 850
         }
         pause = Task {
             try? await Task.sleep(for: .milliseconds(urgent ? 80 : wait))
+            // Still talking, though the words have not come through yet.
+            let quiet = urgent ? 0 : min(max(Double(wait) / 1000, 0.35), 0.7)
+            for _ in 0..<80 where !Task.isCancelled && Date().timeIntervalSince(lastVoice) < quiet { try? await Task.sleep(for: .milliseconds(40)) }
             guard !Task.isCancelled, listening else { return }
-            flush()
-            if listening { listen() }
+            // A command that is already understood goes now. Anything else gets the recognizer's second thoughts.
+            if plan != nil { send(Heard(text: text)); if listening { listen() } } else { flush() }
         }
+    }
+
+    private func send(_ heard: Heard) {
+        pause?.cancel()
+        heldWords = ""
+        partial = ""
+        if !heard.text.isEmpty { onUtterance?(heard) }
     }
 
     func keepListening() {
@@ -186,13 +219,18 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         if !partial.isEmpty { heard(partial) }
     }
 
-    /// Sends what has been heard so far, so nothing is lost when recognition restarts.
+    /// Sends what has been heard so far. A fresh ear takes over first, so nothing said meanwhile is lost.
     private func flush() {
-        pause?.cancel()
-        let text = partial
+        let done = ear, before = heldWords, rough = partial, mine = session
+        ear = nil
         heldWords = ""
-        partial = ""
-        if !text.isEmpty { onUtterance?(text) }
+        if listening { listen() }
+        Task {
+            var h = await done?.finish() ?? Heard()
+            if h.text.isEmpty { h.text = rough } else if !before.isEmpty { h.text = before + " " + h.text }
+            guard session == mine, !h.text.isEmpty else { return }
+            onUtterance?(h)
+        }
     }
 
     /// Letting go of the talk key: hear the last word out, send it, and stop listening.
@@ -203,14 +241,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let mine = session
         releaseTask?.cancel()
         releaseTask = Task {
-            // The last word is often still on its way. Leave as soon as the recognizer says that was all.
-            try? await Task.sleep(for: .milliseconds(60))
-            feed.end()
-            for _ in 0..<29 where !complete && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            // The last word is often still on its way.
+            try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, session == mine, listening else { return }
-            let text = partial
+            feed.use(nil)
+            let done = ear, before = heldWords
+            ear = nil
+            var h = await done?.finish() ?? Heard()
+            guard !Task.isCancelled, session == mine, listening else { return }
+            if h.text.isEmpty { h.text = partial } else if !before.isEmpty { h.text = before + " " + h.text }
             stop()
-            if !text.isEmpty { onUtterance?(text) }
+            if !h.text.isEmpty { onUtterance?(h) }
         }
     }
 
@@ -228,10 +269,32 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         check?.cancel()
         microphone.stop()
         feed.use(nil)
-        task?.cancel()
+        ear?.cancel()
+        ear = nil
         partial = ""
         level = 0
     }
+
+    /// Development only: plays a recording through everything a live voice goes through, at the speed it was spoken.
+    func rehearse(_ url: URL) async {
+        await warm()
+        guard let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false) else { return }
+        session &+= 1
+        listening = true
+        listen()
+        while let b = AVAudioPCMBuffer(pcmFormat: Microphone.format, frameCapacity: 512), (try? file.read(into: b, frameCount: 512)) != nil, b.frameLength > 0 {
+            var power: Float = 0
+            for i in 0..<Int(b.frameLength) { let v = b.floatChannelData![0][i]; power += v * v }
+            feed.append(b)
+            arrived(b, min(1, (power / Float(b.frameLength)).squareRoot() * 12))
+            try? await Task.sleep(for: .milliseconds(32))
+        }
+        try? await Task.sleep(for: .seconds(2))
+        stop()
+    }
+
+    /// Development only, for pictures.
+    func preview(_ on: Bool, _ loud: Float) { listening = on; level = loud }
 
     // MARK: Speaking
 

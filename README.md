@@ -31,7 +31,7 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Teaches**: turn on "Show me how instead" under ⋯ and it points out each step, then waits for you to do it.
 - **Watches**: ask it to tell you when something happens, or to react when it does.
 - **Plays**: 2048, or rock paper scissors on camera with a countdown, a random pick and a running score.
-- **Talks**: hold the right ⌘ key in any app while you speak and let go to send, even while Tandem is working. With the panel in front, ⌘D does the same, and a tap keeps it listening. Speech is recognized on your Mac. Simple commands run as you finish saying them.
+- **Talks**: hold the right ⌘ key in any app while you speak and let go to send, even while Tandem is working. With the panel in front, ⌘D does the same, and a tap keeps it listening. While you talk the panel shrinks to a small bubble; click it to stop. Speech is recognized on your Mac. On macOS 26 and later two recognizers listen together, one of them told the names on your screen, and the model sorts out what was meant. Simple commands run as you finish saying them.
 - **Takes corrections**: type or speak while it works and it changes course. Start with "and then" to add a step without interrupting.
 - **Replies in place**: answers type out in a small bubble near what they are about, in empty space where there is some, black or white to stand out from what is behind it. Hover to keep one, or click × to dismiss it. Long answers and problems appear in the panel.
 - **Sketches**: ask for a picture and Tandem draws it in a clear spot, or on a sheet of paper when the screen is busy or dark.
@@ -129,7 +129,7 @@ Cloud models can receive your requests, transcribed speech, control labels, valu
 
 - This is an early version. A Claude subscription has been through real tasks on Haiku: opening a video, writing a formatted note, playing 2048. ChatGPT has only had a short run.
 - Rock paper scissors has been played to the end against a moving cartoon player, with every hand read correctly. It has not yet been played against a real person with this version.
-- The voice changes in 0.2 (quicker sending, and right ⌘ from any app) have not yet been tested with live speech.
+- The recognizers in 0.2.3 were chosen with synthetic British and Irish voices, with and without background noise. In a quiet room the new one got 21 of 126 words wrong, against 44 for the one used before. They have not yet been measured with live speech.
 - Voice works with a live microphone, but it hears everyone in the room. Hold ⌘D rather than tapping it if others are talking.
 - General visual watches use model turns when the screen changes. The simple “watch for text” command runs locally.
 - Small local models handle single steps well and long tasks badly. In one test a 4B model said it had finished a sum it had not done. Use a larger model for anything with several steps.

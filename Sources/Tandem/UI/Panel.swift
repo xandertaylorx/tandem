@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import TandemCore
 
@@ -12,6 +13,13 @@ final class Panel: NSPanel {
 final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     @Published var draft = ""
     @Published var focusRequest = 0
+    /// While talking, the panel is only a small bubble.
+    @Published private(set) var compact = false
+    /// Brought up by the talk key, so it leaves again afterwards.
+    private var summoned = false
+    private var spoke = false
+    private var settling: Task<Void, Never>?
+    private var watching: Set<AnyCancellable> = []
     let agent: Agent
     let voice: Voice
     let settings: Settings
@@ -45,12 +53,22 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         agent.overlay.panelFrame = { [weak self] in
             guard let self, self.panel.isVisible else { return nil }
             // Without the margin left for its shadow.
-            return Displays.flip(self.panel.frame.insetBy(dx: 20, dy: 20))
+            var f = self.panel.frame.insetBy(dx: 20, dy: 20)
+            if self.compact {
+                let w = PanelView.bubbleWidth
+                f.origin.x = self.settings.corner == "left" ? f.minX : self.settings.corner == "right" ? f.maxX - w : f.midX - w / 2
+                f.size.width = w
+            }
+            return Displays.flip(f)
         }
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         agent.onStop = { [weak voice] in voice?.stop(); voice?.hush() }
-        voice.onUtterance = { [weak self] text in self?.agent.submit(text) }
+        voice.onUtterance = { [weak self] heard in self?.spoke = true; self?.agent.submit(heard) }
+        voice.names = { [weak agent] in await agent?.names() ?? [] }
+        // Published values change just after these run.
+        voice.$listening.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
+        agent.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.settle() } }.store(in: &watching)
         voice.onCorrection = { [weak self] in
             guard let self, self.agent.approval == nil else { return }
             self.agent.pause()
@@ -68,6 +86,39 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         }
     }
 
+    /// A bubble while listening or carrying out something that was said, then back to how it was.
+    private func settle() {
+        settling?.cancel()
+        // The panel stays as it is under an open menu.
+        guard !menuOpen else { return }
+        if voice.listening || (agent.running && spoke) {
+            if draft.isEmpty {
+                if !compact { agent.dismiss() }
+                compact = true
+            }
+            return
+        }
+        guard compact else { return }
+        settling = Task {
+            // The words may still be on their way to becoming a request.
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            if summoned, voice.problem == nil, !agent.inPanel {
+                summoned = false
+                panel.orderOut(nil)
+                if agent.overlay.model.marks.isEmpty { agent.observer.resetFeed() }
+            }
+            compact = false
+        }
+    }
+
+    /// Back to the full panel, from a click on the bubble.
+    func expand() {
+        voice.stop()
+        spoke = false
+        show()
+    }
+
     /// Hold the right ⌘ on its own in any app to talk. This works while Tandem is busy too, when its panel has given
     /// the keyboard back. Pressing any other key means it was an ordinary shortcut.
     private var rightCommand: Task<Void, Never>?
@@ -82,6 +133,8 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
                 guard !Task.isCancelled, !voice.listening else { return }
                 talkingAnywhere = true
                 if !panel.isVisible {
+                    summoned = true
+                    compact = true
                     place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
                     panel.orderFrontRegardless()
                     agent.warm()
@@ -100,7 +153,11 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         guard let start = talkStarted,
               (event.type == .keyUp ? event.keyCode == 2 : !event.modifierFlags.contains(.command)) else { return }
         talkStarted = nil
-        if Date().timeIntervalSince(start) > 0.5 { voice.release() } else { voice.keepListening() }
+        if Date().timeIntervalSince(start) > 0.5 { voice.release() } else {
+            voice.keepListening()
+            // Listening from here on, so the keyboard goes back to the app being used.
+            _ = releaseKeyboard()
+        }
     }
 
     private func handle(_ e: NSEvent) -> Bool {
@@ -118,7 +175,24 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         return false
     }
 
+    private var menuOpen = false
+    func openMenu(under view: NSView?, showsActivity: Binding<Bool>) {
+        guard !menuOpen else { return }
+        var at = NSEvent.mouseLocation
+        if let view, let window = view.window {
+            let r = window.convertToScreen(view.convert(view.bounds, to: nil))
+            at = NSPoint(x: r.minX, y: r.minY - 6)
+        }
+        menuOpen = true
+        // Returns once something is chosen or the menu is dismissed.
+        OptionsMenu.build(controller: self, showsActivity: showsActivity).popUp(positioning: nil, at: at, in: nil)
+        menuOpen = false
+        settle()
+    }
+
     var visible: Bool { panel.isVisible }
+    /// Development only, for pictures.
+    func preview(compact on: Bool) { watching = []; settling?.cancel(); compact = on }
     var view: NSView? { panel.contentView }
 
     func toggle() { if panel.isVisible, panel.isKeyWindow || !agent.running { hide() } else { show() } }
@@ -126,12 +200,18 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     func show() {
         if !panel.isVisible { place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main) }
         panel.makeKeyAndOrderFront(nil)
+        summoned = false
+        settling?.cancel()
+        compact = false
         focusRequest += 1
         agent.warm()
+        Task { await voice.warm() }
     }
 
     func hide() {
         talkStarted = nil
+        summoned = false
+        spoke = false
         agent.stop()
         agent.overlay.hush()
         agent.observer.resetFeed()
@@ -143,6 +223,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     func send() {
         let text = draft
         draft = ""
+        spoke = false
         agent.submit(text)
         if agent.running { _ = releaseKeyboard() }
     }
@@ -213,24 +294,54 @@ struct PanelView: View {
     @ObservedObject var settings: Settings
     @FocusState private var focused: Bool
     @State private var showsActivity = false
+    @State private var menuAnchor = ScreenAnchor.Holder()
+
+    static let bubbleWidth: CGFloat = 76
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    /// Anything to read or decide needs the full panel.
+    private var small: Bool { controller.compact && voice.problem == nil && agent.approval == nil && !agent.inPanel }
+    private var side: Alignment { settings.corner == "left" ? .topLeading : settings.corner == "right" ? .topTrailing : .top }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if small { bubble } else { full.frame(width: 380).transition(.opacity) }
+        }
+        .background(shape.fill(Look.surface).shadow(color: .black.opacity(small ? 0.2 : 0.14), radius: small ? 9 : 14, y: small ? 3 : 5))
+        .overlay(shape.strokeBorder(Look.line))
+        .clipShape(shape.inset(by: -20))
+        .animation(still ? nil : .spring(duration: 0.32, bounce: 0.15), value: small)
+        .padding(20)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(GeometryReader { g in
+            Color.clear.onAppear { controller.resize(g.size.height) }.onChange(of: g.size.height) { _, h in controller.resize(h) }
+        })
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side)
+        .onChange(of: controller.focusRequest) { focused = true }
+        .task(id: settings.provider) { try? await settings.loadCatalog() }
+    }
+
+    /// Only shows that it is listening, or working. Click it for the full panel.
+    private var bubble: some View {
+        Button(action: controller.expand) {
+            HStack(spacing: 7) {
+                SecondCursor(phase: agent.phase, listening: false, level: 0)
+                VoiceBars(level: voice.listening ? voice.level : 0, on: voice.listening)
+            }
+            .frame(width: Self.bubbleWidth, height: 36).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).transition(.opacity)
+        .help(voice.listening ? "Listening. Click to stop." : "Working. Click for the panel.")
+        .accessibilityLabel(voice.listening ? "Listening. Stop and open the panel" : "Working. Open the panel")
+    }
+
+    private var full: some View {
         VStack(alignment: .leading, spacing: 0) {
             bar
             if let p = voice.problem { note(p, Look.problem) }
             if let a = agent.approval { question(a) } else if agent.inPanel { answer }
             if showsActivity { activity }
         }
-        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.14), radius: 14, y: 5))
-        .overlay(shape.strokeBorder(Look.line))
-        .padding(20)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(GeometryReader { g in
-            Color.clear.onAppear { controller.resize(g.size.height) }.onChange(of: g.size.height) { _, h in controller.resize(h) }
-        })
-        .frame(maxHeight: .infinity, alignment: .top)
-        .onChange(of: controller.focusRequest) { focused = true }
-        .task(id: settings.provider) { try? await settings.loadCatalog() }
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .circular) }
@@ -272,22 +383,10 @@ struct PanelView: View {
     }
 
     private var more: some View {
-        Menu {
-            Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
-            if !(settings.catalog[settings.provider.rawValue] ?? []).isEmpty { ModelPicker(settings: settings).pickerStyle(.menu) }
-            Toggle("Show me how instead", isOn: $settings.guide)
-            Toggle("Show activity", isOn: $showsActivity)
-            Picker("Action speed", selection: $settings.speed) {
-                ForEach(ActionSpeed.allCases) { Text($0.rawValue.capitalized).tag($0) }
-            }.pickerStyle(.menu)
-            Divider()
-            Button("New conversation", action: agent.newConversation)
-            Button("Clear drawings") { agent.overlay.clear() }
-            Divider()
-            Button("Settings…", action: controller.openSettings)
-            Button("Close Tandem panel", action: controller.hide)
-        } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+        Button { controller.openMenu(under: menuAnchor.view, showsActivity: $showsActivity) } label: {
+            Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle())
+        }
+        .buttonStyle(.plain).background(ScreenAnchor(holder: menuAnchor)).help("Options").accessibilityLabel("More")
     }
 
     private var prompt: String {
@@ -377,6 +476,23 @@ struct SecondCursor: View {
                 .scaleEffect(listening ? 1 + CGFloat(min(level, 1)) * 0.35 : 1 + 0.07 * wave)
         }
         .frame(width: 22, height: 22).animation(.easeOut(duration: 0.1), value: level).accessibilityHidden(true)
+    }
+}
+
+/// Five bars that move with your voice, and rest as dots.
+struct VoiceBars: View {
+    let level: Float
+    let on: Bool
+    private static let shape: [CGFloat] = [0.5, 0.8, 1, 0.7, 0.45]
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(0..<5, id: \.self) { i in
+                Capsule().fill(on ? Look.text : Look.quiet).opacity(on ? 1 : 0.5)
+                    .frame(width: 3, height: 3 + 15 * CGFloat(min(level * 1.6, 1)) * Self.shape[i])
+                    .animation(.easeOut(duration: 0.09 + Double(i % 3) * 0.03), value: level)
+            }
+        }
+        .frame(height: 18).accessibilityHidden(true)
     }
 }
 

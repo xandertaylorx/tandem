@@ -95,6 +95,14 @@ final class Settings: ObservableObject {
         set { models[provider.rawValue] = newValue }
     }
 
+    /// What the current provider offers, the default first. Its id is empty.
+    var modelChoices: [(id: String, title: String)] {
+        let offered = catalog[provider.rawValue] ?? [], usual = defaultModelName
+        var out = [("", usual.isEmpty ? "Choose a model" : "Default: \(Settings.name(usual))")]
+        if !model.isEmpty, !offered.contains(model) { out.append((model, model)) }
+        return out + offered.map { ($0, Settings.name($0)) }
+    }
+
     static func name(_ model: String) -> String {
         ["haiku": "Haiku (quickest)", "sonnet": "Sonnet", "opus": "Opus (most capable)"][model] ?? model
     }

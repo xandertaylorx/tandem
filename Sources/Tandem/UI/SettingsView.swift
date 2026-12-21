@@ -116,15 +116,12 @@ struct ModelSettings: View {
     }
 }
 
-/// Chooses a model within the current provider. Shared by Settings and the panel's menu.
+/// Chooses a model within the current provider.
 struct ModelPicker: View {
     @ObservedObject var settings: Settings
     var body: some View {
-        let offered = settings.catalog[settings.provider.rawValue] ?? [], usual = settings.defaultModelName
         Picker("Model", selection: $settings.model) {
-            Text(usual.isEmpty ? "Choose a model" : "Default: \(Settings.name(usual))").tag("")
-            if !settings.model.isEmpty, !offered.contains(settings.model) { Text(settings.model).tag(settings.model) }
-            ForEach(offered, id: \.self) { Text(Settings.name($0)).tag($0) }
+            ForEach(settings.modelChoices, id: \.id) { Text($0.title).tag($0.id) }
         }
     }
 }

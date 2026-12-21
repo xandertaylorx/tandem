@@ -10,6 +10,8 @@ import TandemCore
 ///                        or --panel to show the window. Approvals are always declined.
 ///                        --journal <folder> writes the conversation down there
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
+///   --menu              print the options menu and check that choosing from it works
+///   --rehearse <wav>...  play 16 kHz mono recordings through the voice code and print what would be sent
 ///   --draw-demo [secs]   draw one of everything
 ///   --draw-file <commands> <png> [backdrop] [seconds] [dark]  draw commands from a file into a picture, without touching the screen;
 ///                        a reply is caught that many seconds into being typed
@@ -186,7 +188,7 @@ enum DevTools {
                 var loudest: Float = 0, file: AVAudioFile?
                 if let path = value(2) { file = try? AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: Microphone.format.settings) }
                 v.onAudio = { try? file?.write(from: $0) }
-                v.onUtterance = { print("[\(ms()) ms] SENT: \($0)") }
+                v.onUtterance = { print("[\(ms()) ms] SENT: \($0.text)\($0.others.map { "  /  " + $0 }.joined())") }
                 await v.start()
                 print("listening \(v.listening) to \(Microphone.name)")
                 let end = t0 + (value(1).flatMap(Double.init) ?? 10)
@@ -198,6 +200,38 @@ enum DevTools {
                 }
                 print("loudest \(loudest)  problem \(v.problem ?? "none")")
                 v.stop()
+                exit(0)
+            }
+        case "--menu":
+            Task {
+                try? await app.settings.loadCatalog()
+                @MainActor func choose(_ path: [String]) {
+                    var menu = OptionsMenu.build(controller: app.panel, showsActivity: .constant(false))
+                    for name in path {
+                        guard let i = menu.items.firstIndex(where: { $0.title == name }) else { print("no", name); return }
+                        if let sub = menu.items[i].submenu { menu = sub } else { menu.performActionForItem(at: i) }
+                    }
+                }
+                @MainActor func show(_ menu: NSMenu, _ indent: String) {
+                    for i in menu.items { print(indent + (i.isSeparatorItem ? "—" : (i.state == .on ? "✓ " : "") + i.title)); i.submenu.map { show($0, indent + "    ") } }
+                }
+                show(OptionsMenu.build(controller: app.panel, showsActivity: .constant(false)), "")
+                // Chooses something, then puts everything back.
+                let model = app.settings.model, provider = app.settings.provider, speed = app.settings.speed
+                if let other = app.settings.modelChoices.last(where: { $0.id != model }) { choose(["Model", other.title]); print("model:", app.settings.model == other.id) }
+                app.settings.model = model
+                choose(["Action speed", ActionSpeed.allCases.last { $0 != speed }!.rawValue.capitalized]); print("speed:", app.settings.speed != speed)
+                choose(["Use", ProviderKind.allCases.last { $0 != provider }!.title]); print("use:", app.settings.provider != provider)
+                app.settings.provider = provider
+                app.settings.speed = speed
+                exit(0)
+            }
+        case "--rehearse":
+            Task {
+                let v = app.voice
+                v.names = { ["Excalidraw", "FL Studio", "Vercel", "YouTube", "Notes", "Reverb"] }
+                v.onUtterance = { print("SENT: \($0.text)\($0.others.map { "  /  " + $0 }.joined())") }
+                for f in args.dropFirst() { print("-", (f as NSString).lastPathComponent); await v.rehearse(URL(fileURLWithPath: f)) }
                 exit(0)
             }
         case "--ui-shots":
@@ -219,6 +253,16 @@ enum DevTools {
                 }
                 for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     NSApp.appearance = NSAppearance(named: appearance)
+                    app.panel.preview(compact: true)
+                    for (name, on, level) in [("listening", true, Float(0.5)), ("quiet", true, 0), ("working", false, 0)] {
+                        a.phase = on ? .idle : .acting
+                        app.voice.preview(on, level)
+                        app.panel.view?.window?.appearance = NSAppearance(named: appearance)
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if let v = app.panel.view { save(v, "bubble-\(name)-\(look)") }
+                    }
+                    app.voice.preview(false, 0)
+                    app.panel.preview(compact: false)
                     for state in ["idle", "working", "answer", "approval", "error", "long"] {
                         a.phase = state == "working" ? .acting : state == "approval" ? .approval : .idle
                         a.log = state == "working" ? [Agent.Entry(text: "Clicking “New Message”")] : []

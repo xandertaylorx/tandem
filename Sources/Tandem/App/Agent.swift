@@ -163,7 +163,32 @@ final class Agent: ObservableObject {
         goal = ""
     }
 
-    func submit(_ raw: String) {
+    /// Puts away an answer that has been read, so it does not come back while the next request is spoken.
+    func dismiss() { if !running, !message.isEmpty { message = ""; isError = false } }
+
+    /// What the user may have said, when it came through the microphone.
+    private var spoken = ""
+
+    /// Names on the screen and running apps, which the recognizer would otherwise have to guess at.
+    func names() async -> [String] {
+        var out = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
+        if !running, AXReader.allowed {
+            let now = await observer.observe()
+            if !now.isPrivate {
+                out.append(now.map.window)
+                out += now.map.elements.filter { $0.role != "password" }.map(\.label)
+            }
+        }
+        var seen = Set<String>()
+        return Array(out.filter { (3...40).contains($0.count) && $0.split(separator: " ").count <= 5 && seen.insert($0).inserted }.prefix(150))
+    }
+
+    func submit(_ heard: Heard) {
+        submit(heard.text, spoken: Prompt.spoken(also: heard.others))
+        for other in heard.others { record("Also heard as", other) }
+    }
+
+    func submit(_ raw: String, spoken: String = "") {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
@@ -192,11 +217,12 @@ final class Agent: ObservableObject {
             decide(false)
             if ["no", "nope", "don't", "deny"].contains(t) { return }
         }
+        self.spoken = spoken
         let plan = Instant.plan(text) { Apps.find($0) != nil }
         if running, usingModel {
             // “…and then bold it” joins the queue. The step in hand carries on.
             if phase != .suspended, plan == nil, ["and ", "then ", "also ", "after that", "when you're done", "next "].contains(where: { t.hasPrefix($0) }) {
-                additions.append(text)
+                additions.append(text + spoken)
                 goal += "\nUSER: " + text
                 return
             }
@@ -206,7 +232,7 @@ final class Agent: ObservableObject {
                 launch(continuing: true, plan: plan)
                 return
             }
-            goal += "\nUSER: " + text
+            goal += "\nUSER: " + text + spoken
             launch(continuing: true)
         } else {
             if running { interrupt() }
@@ -357,7 +383,7 @@ final class Agent: ObservableObject {
         try await prepare()
         try Task.checkCancellation()
         observer.stream.recording = settings.pictures != .never && seesImages
-        var note = "USER: \(request)"
+        var note = "USER: \(request)" + (continuing ? "" : spoken)
         if !continuing, !log.isEmpty { note += "\nALREADY DONE, do not repeat: " + log.map(\.text).joined(separator: "; ") }
         if continuing {
             let history = log.suffix(12).map { ($0.failed ? "Interrupted or failed: " : "Attempted: ") + $0.text }
@@ -440,8 +466,16 @@ final class Agent: ObservableObject {
             let stream = try await provider.stream(Turn(text: preamble + map, images: images,
                                                         fullText: map == fullMap ? nil : preamble + fullMap))
 
+            // Small models like to announce what they made of a misheard request. An opening remark waits for the
+            // next line, and is dropped when that is an action. Before anything else it may be the answer.
+            var remark: Command?
             func take(_ commands: [Command]) async throws {
                 for c in commands where next == .proceed {
+                    if !spoken.isEmpty, acted == 0, case .say = c { remark = c; acted += 1; continue }
+                    if let held = remark {
+                        remark = nil
+                        if !c.controlsMac { next = await execute(held, now, &notes) }
+                    }
                     try Task.checkCancellation()
                     if timing?.firstAction == 0 { timing?.firstAction = elapsed() }
                     switch c {
@@ -475,6 +509,7 @@ final class Agent: ObservableObject {
             }
             let answered = CFAbsoluteTimeGetCurrent()
             if next == .proceed { try await take(parser.finish()) } else { await provider.cancel() }
+            if next == .proceed, let held = remark { next = await execute(held, now, &notes) }
             if !overlay.endSketch(), !Task.isCancelled, blanks < 2 {
                 // Small models sometimes stop after naming the picture.
                 blanks += 1

@@ -38,4 +38,44 @@ final class LiveTests: XCTestCase {
         await p.shutdown()
         XCTAssertGreaterThanOrEqual(passed, 4)
     }
+
+    /// Real misrecognitions, with the screen that gives away what was meant.
+    func testUnderstandsMisheardSpeech() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let kind = env["TANDEM_LIVE"].flatMap(ProviderKind.init) else { throw XCTSkip("set TANDEM_LIVE to run") }
+        let p = ProviderConfig(kind: kind, model: env["TANDEM_MODEL"] ?? "", key: env["TANDEM_KEY"] ?? "").make()
+        func screen(_ app: String, _ items: [(String, String)]) -> ScreenMap {
+            ScreenMap(app: app, window: app, display: CGRect(x: 0, y: 0, width: 1280, height: 720), size: CGSize(width: 1280, height: 720),
+                      elements: items.enumerated().map { ScreenElement(id: $0 + 1, role: $1.0, label: $1.1, frame: CGRect(x: 20 + 120 * $0, y: 20, width: 100, height: 24)) })
+        }
+        let tabs = screen("Google Chrome", ["Journal - Maya Fielding", "Excalidraw", "Inbox", "Harbourlight map"].flatMap { [("tab", $0), ("button", "Close " + $0)] })
+        let studio = screen("FL Studio", [("button", "Mixer"), ("button", "Fruity Reeverb 2"), ("button", "Channel rack")])
+        let spotify = screen("Spotify", [("button", "Previous"), ("button", "Next"), ("button", "Play")])
+        let marks = screen("Google Chrome", [("link", "GitHub"), ("link", "Vercel"), ("link", "Supabase")])
+        func clicked(_ c: [Command]) -> Set<Int> { Set(c.compactMap { if case .click(.element(let n), _) = $0 { return n }; return nil }) }
+        let cases: [(String, [String], ScreenMap, ([Command]) -> Bool)] = [
+            ("Close the Maya Feeling town, the Excalador Tavern and the harbour like town.", ["Close Maya Fielding tag the Excalidraw tab in the harbour light town"], tabs,
+             { clicked($0) == [2, 4, 8] }),
+            ("Where do I change the Rebbe NFL's studio?", ["Where do I change the Reverb FL Studio?"], studio,
+             { $0.contains { if case .mark(_, .element(2), _) = $0 { return true }; if case .click(.element(2), _) = $0 { return true }; return false } }),
+            ("Turn it down a bit and then skip this on.", ["Turn it down a bit, then skip this song"], spotify,
+             { c in c.contains(.media(.quieter)) && (c.contains(.media(.next)) || clicked(c).contains(2)) }),
+            ("Go to vessel and open the tandem project.", ["Go to end of the project"], marks,
+             { c in clicked(c).contains(2) || c.contains { if case .url(let u) = $0 { return u.contains("vercel") }; return false } }),
+            ("So much like the one, the one, the meal.", [], marks,
+             { c in !c.contains(where: \.controlsMac) }),
+        ]
+        try await p.begin(system: Prompt.system(instructions: "", memory: [], guide: false))
+        var passed = 0
+        for (request, also, map, expected) in cases {
+            var parser = CommandStream(), commands: [Command] = []
+            for try await d in try await p.stream(Turn(text: "USER: \(request)\(Prompt.spoken(also: also))\nTEACHING MODE OFF. Follow the user's request.\n\(map.describe())")) { commands += parser.feed(d) }
+            commands += parser.finish()
+            let ok = expected(commands)
+            passed += ok ? 1 : 0
+            print("\(ok ? "ok  " : "MISS") \(request) -> \(commands)")
+        }
+        await p.shutdown()
+        XCTAssertGreaterThanOrEqual(passed, 4)
+    }
 }

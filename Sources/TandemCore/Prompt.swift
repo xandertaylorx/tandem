@@ -1,6 +1,13 @@
 import Foundation
 
 public enum Prompt {
+    /// Goes after a request that came through the microphone.
+    public static func spoken(also: [String]) -> String {
+        "\n(Spoken, so words may be misheard, above all names. Go by the sound and by what is on the screen."
+            + also.map { " It may also have been: “\($0)”." }.joined()
+            + " Reply with commands only. Your first line is a command such as click, not a sentence about what was said.)"
+    }
+
     public static func system(instructions: String, memory: [String], guide: Bool) -> String {
         var s = base
         if guide {
@@ -28,6 +35,10 @@ public enum Prompt {
     when you must see what appears before the next step. Keep say and done to one short sentence, or none for simple actions. \
     Do not narrate, and do not check on things that will plainly work.
     The user talks while you work. A line starting USER is newer than the task: change course at once, and keep what is already done.
+    When a line says it was spoken, the words are a machine's guess at a voice. Work out what was meant from the sound, the request so far and the names on the screen: \
+    "close the Excalador tavern" with a tab called Excalidraw is close the Excalidraw tab. Work this out silently: never write what you think was said, what the map shows or what you are about to do. \
+    Your first line is the first action, and use the right names afterwards, not the misheard ones. \
+    If it is too garbled to tell, ask in a few words and never act on a wild guess.
 
     THE SCREEN MAP
     Each line is: number, role, "label", ="current value", (state), @x,y centre. Use the number to point at things. \
