@@ -63,6 +63,8 @@ public enum Command: Equatable, Sendable {
     case flow([String], cycle: Bool)
     /// A clean sheet to draw and write on.
     case board(String)
+    /// What follows is drawn on a canvas of its own, 400 by 400, which the app puts somewhere clear.
+    case sketch(String)
     /// A titled list that stays at one side.
     case card(PinPlace, [String])
     case color(String, String?)
@@ -148,6 +150,7 @@ public enum Command: Equatable, Sendable {
         case .connect, .link: return "Draw an arrow"
         case .flow: return "Draw the steps"
         case .board(let s): return s.isEmpty ? "Open a board" : s
+        case .sketch(let s): return s.isEmpty ? "Sketch" : "Sketch \(s)"
         case .card(_, let lines): return lines.first ?? "Show a card"
         case .color(let c, _): return "Use \(c)"
         case .clear: return "Clear drawings"
@@ -288,6 +291,7 @@ public enum CommandParser {
         case "display": return Int(rest).flatMap { $0 > 0 ? .display($0) : nil }
         case "look": return rest.isEmpty ? .look(0) : finite(rest).map { .look(min(max($0, 0), 10)) }
         case "board": return .board(unquote(rest))
+        case "sketch": return .sketch(unquote(rest))
         case "card":
             let p = rest.split(separator: " ", maxSplits: 1).map(String.init)
             guard p.count == 2, let place = PinPlace(rawValue: p[0].lowercased().replacingOccurrences(of: "-", with: "")) else { return nil }

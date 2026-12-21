@@ -33,6 +33,8 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Plays**: 2048, or rock paper scissors on camera with a countdown, a random pick and a running score.
 - **Talks**: hold the right ⌘ key in any app while you speak and let go to send, even while Tandem is working. With the panel in front, ⌘D does the same, and a tap keeps it listening. Speech is recognized on your Mac. Simple commands run as you finish saying them.
 - **Takes corrections**: type or speak while it works and it changes course. Start with "and then" to add a step without interrupting.
+- **Replies in place**: answers type out in a small bubble near what they are about, in empty space where there is some, black or white to stand out from what is behind it. Hover to keep one, or click × to dismiss it. Long answers and problems appear in the panel.
+- **Sketches**: ask for a picture and Tandem draws it in a clear spot, or on a sheet of paper when the screen is busy or dark.
 - **Explains**: ask how something works and it draws a tidy diagram on a clean board, laid out by the app.
 - **Remembers**: standing instructions, plus anything you ask it to remember.
 - **Works without a model** for everyday things: "scroll down", "open Notes and close Safari", "click Save", "next tab", "turn it up", "search YouTube for lo-fi".

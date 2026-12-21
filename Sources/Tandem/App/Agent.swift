@@ -10,7 +10,17 @@ final class Agent: ObservableObject {
     struct Timing { var screen = 0; var firstWord = 0; var firstAction = 0; var total = 0 }
 
     @Published var phase: Phase = .idle
-    @Published var message = ""
+    @Published var message = "" {
+        didSet {
+            if message.isEmpty { overlay.hush() } else if !inPanel { overlay.say(message, stays: asking) }
+        }
+    }
+    /// Problems and long answers are read in the panel. Everything else appears on the screen, next to what it is about.
+    var inPanel: Bool { !message.isEmpty && (isError || message.count > 320) }
+    private var asking = false
+    /// What just happened, shown for a moment where the request is typed.
+    @Published private(set) var aside = ""
+    private var asideEnds: Task<Void, Never>?
     @Published var isError = false
     @Published var log: [Entry] = []
     @Published var approval: String?
@@ -202,11 +212,14 @@ final class Agent: ObservableObject {
         runID += 1
         let id = runID, previous = drain
         message = ""
+        asking = false
+        aside = ""
         watchStatus = ""
         isError = false
         declined = false
         phase = .thinking
         if !input.active { input.active = true }
+        if plan != nil { overlay.controls = [] }
         task = Task {
             await previous?.value
             guard id == runID, !Task.isCancelled else { return }
@@ -215,7 +228,7 @@ final class Agent: ObservableObject {
             do { try await run(goal, continuing: continuing, plan: plan) } catch is CancellationError {} catch {
                 if id == runID { isError = true; message = error.localizedDescription }
             }
-            if id == runID { finish() }
+            if id == runID { finish(); if message.isEmpty, let last = log.last { note(last.text) } }
         }
     }
 
@@ -223,6 +236,7 @@ final class Agent: ObservableObject {
     /// key-up / mouse-up and provider cancellation before it starts a new turn.
     private func interrupt() {
         pageLoading = false
+        overlay.endSketch()
         runID += 1
         let old = task, model = provider, previous = drain
         old?.cancel()
@@ -246,7 +260,6 @@ final class Agent: ObservableObject {
         guard running, phase != .suspended, canPause else { return }
         interrupt()
         phase = .suspended
-        message = "Paused. Resume or give me a correction."
     }
 
     func resume() {
@@ -270,9 +283,16 @@ final class Agent: ObservableObject {
         overlay.clearNumbers()
         guard running else { return }
         interrupt()
-        message = "Stopped."
+        message = ""
         isError = false
         finish()
+        note("Stopped")
+    }
+
+    private func note(_ text: String) {
+        aside = text
+        asideEnds?.cancel()
+        asideEnds = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { aside = "" } }
     }
 
     func decide(_ yes: Bool) {
@@ -325,7 +345,7 @@ final class Agent: ObservableObject {
         var steps = 0
         /// Once it has asked to see an app, it gets to see it until it moves to another.
         var eyesOn = ""
-        var recent: [String] = [], actions: [String] = [], silent = 0
+        var recent: [String] = [], actions: [String] = [], silent = 0, blanks = 0
 
         for step in 0... {
             try Task.checkCancellation()
@@ -346,6 +366,9 @@ final class Agent: ObservableObject {
             }
             let looked = CFAbsoluteTimeGetCurrent()
             overlay.model.working = settings.guide ? nil : now.map.display
+            // Anything bigger is a page or a list, not something to press.
+            let most = now.map.display.width * now.map.display.height * 0.04
+            overlay.controls = now.map.elements.filter { !["text", "image"].contains($0.role) && $0.frame.width * $0.frame.height < most }.map(\.frame)
             guard let provider else { return }
 
             if wantPicture, settings.pictures == .automatic { eyesOn = now.map.bundleID }
@@ -409,7 +432,7 @@ final class Agent: ObservableObject {
                         now = await observer.glance()
                     }
                     next = await execute(c, now, &notes)
-                    switch c { case .open, .url, .quit: elsewhere = true; default: break }
+                    switch c { case .open, .url, .quit: elsewhere = true; overlay.controls = []; default: break }
                     if c.controlsMac { recent.append("\(c)|\(screen)"); actions.append("\(c)") }
                 }
             }
@@ -424,6 +447,12 @@ final class Agent: ObservableObject {
             }
             let answered = CFAbsoluteTimeGetCurrent()
             if next == .proceed { try await take(parser.finish()) } else { await provider.cancel() }
+            if !overlay.endSketch(), !Task.isCancelled, blanks < 2 {
+                // Small models sometimes stop after naming the picture.
+                blanks += 1
+                next = .look
+                notes.append("The sketch is empty. Write the sketch line again, then every colour, oval, area and line of the picture, then done, in this reply.")
+            }
             try Task.checkCancellation()
             trace?(String(format: "\n[ms: look %.0f, prepare %.0f, first word %.0f, rest %.0f, act %.0f]", (looked - t) * 1000, (asked - looked) * 1000,
                           (heard - asked) * 1000, (answered - heard) * 1000, (CFAbsoluteTimeGetCurrent() - answered) * 1000))
@@ -461,18 +490,19 @@ final class Agent: ObservableObject {
         func all(_ commands: [Command], _ now: Observation) async {
             guard !Task.isCancelled else { return }
             if settings.guide, commands.contains(where: \.controlsMac) {
-                message = commands.map(\.summary).joined(separator: ", then ")
+                var step = commands.map(\.summary).joined(separator: ", then ")
                 if case .click(let target, _) = commands.first {
                     _ = await execute(.mark(.arrow, target, "Click here"), now, &notes)
                     guard !Task.isCancelled else { return }
-                    message = "Click the marked control."
+                    step = "Click the marked control."
                 }
+                message = step
                 speak(message)
                 return
             }
             for c in commands { if await execute(c, now, &notes) != .proceed { break } }
             guard !Task.isCancelled else { return }
-            if declined { message = "Not done." } else if let n = notes.last { message = n; isError = true }
+            if declined { message = "Not done." } else if let n = notes.last { isError = true; message = n }
         }
         lastMap = nil
         switch action {
@@ -603,8 +633,13 @@ final class Agent: ObservableObject {
         guard !Task.isCancelled else { return .finished }
         switch c {
         case .say(let s): message = s; speak(s); return .proceed
-        case .done(let s): if !s.isEmpty { message = s; speak(s) }; return .finished
-        case .ask(let s): message = s; speak(s); return .finished
+        case .done(let s):
+            // The picture speaks for itself. “Here’s a cat” beside a cat is clutter.
+            let opening = s.lowercased().replacingOccurrences(of: "’", with: "'")
+            let filler = overlay.sketching && s.count < 70 && ["here's", "here is", "drew ", "i drew", "a ", "done"].contains { opening.hasPrefix($0) }
+            if !s.isEmpty, !filler { message = s; speak(s) }
+            return .finished
+        case .ask(let s): asking = true; message = s; speak(s); return .finished
         case .remember(let s):
             guard s.count <= 500 else { notes.append("Please shorten the memory to 500 characters."); return .look }
             if !settings.memory.contains(s) {
@@ -667,23 +702,34 @@ final class Agent: ObservableObject {
             overlay.color(a, b)
             return .proceed
         case .board(let title):
+            overlay.endSketch()
             let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
             overlay.board(title, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
             return .proceed
         case .flow(let names, let cycle):
+            overlay.endSketch()
             let a = now.map.toScreen(CGPoint(x: 60, y: 90)), b = now.map.toScreen(CGPoint(x: now.map.size.width - 60, y: now.map.size.height - 60))
             overlay.flow(names, cycle: cycle, in: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y))
             return .proceed
         case .link(let a, let b, let text): overlay.link(a, b, text); return .proceed
         case .card(let place, let lines): overlay.card(place, lines, in: stage(now)); return .proceed
-        case .area(let points): overlay.line(points.map(now.map.toScreen), filled: true); return .proceed
+        case .sketch(let name): await overlay.sketch(name, in: stage(now)); return .proceed
+        case .area(let points): overlay.line(points.map { overlay.place($0, now.map) }, filled: true); return .proceed
         case .connect(let a, let b, let text):
             guard let from = await actuator.locate(a, in: now.map), let to = await actuator.locate(b, in: now.map) else { return .proceed }
             overlay.connect(from, to, text)
             return .proceed
-        case .line(let points): overlay.line(points.map(now.map.toScreen)); return .proceed
+        case .line(let points): overlay.line(points.map { overlay.place($0, now.map) }); return .proceed
         case .mark(let kind, let target, let text):
-            guard var r = await actuator.locate(target, in: now.map) else {
+            // Something with a number is on the screen, so the sketch is over.
+            if case .element = target { overlay.endSketch() }
+            var found: CGRect?
+            switch target {
+            case .rect(let r) where overlay.sketching: found = overlay.place(r, now.map)
+            case .point(let p) where overlay.sketching: found = CGRect(origin: overlay.place(p, now.map), size: .zero)
+            default: found = await actuator.locate(target, in: now.map)
+            }
+            guard var r = found else {
                 notes.append("Could not draw: that element is gone.")
                 return .look
             }

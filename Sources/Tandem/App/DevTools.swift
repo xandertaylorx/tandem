@@ -10,8 +10,9 @@ import TandemCore
 ///                        or --panel to show the window. Approvals are always declined
 ///   --listen [secs] [wav] print what the microphone hears, and optionally save what the recognizer was given
 ///   --draw-demo [secs]   draw one of everything
-///   --draw-file <commands> <png>  draw commands from a file into a picture, without touching the screen
-///   --ui-shots <folder>  save pictures of the panel in each state, and of Settings, in light and dark
+///   --draw-file <commands> <png> [backdrop] [seconds] [dark]  draw commands from a file into a picture, without touching the screen;
+///                        a reply is caught that many seconds into being typed
+///   --ui-shots <folder> [--panel-only]  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
 enum DevTools {
     static func run(_ args: [String], _ app: AppDelegate) -> Bool {
@@ -58,6 +59,8 @@ enum DevTools {
                 }
                 for e in a.log.dropFirst(shown) { print("•", e.text) }
                 print(a.isError ? "ERROR:" : "REPLY:", a.message)
+                try? await Task.sleep(for: .milliseconds(200))
+                if let b = a.overlay.model.bubble { print("BUBBLE: \(b.lines) at \(b.rect)") }
                 if let t = a.timing { print("screen \(t.screen) ms, first word \(t.firstWord) ms, first action \(t.firstAction) ms, total \(t.total) ms") }
                 if let i = args.firstIndex(of: "--stay"), let s = value(i + 1).flatMap(Double.init) { try? await Task.sleep(for: .seconds(s)) }
                 exit(a.isError ? 1 : 0)
@@ -70,14 +73,39 @@ enum DevTools {
             let map = ScreenMap(app: "", window: "", display: b, size: size, elements: [])
             func box(_ t: Target) -> CGRect {
                 switch t {
-                case .point(let p): return CGRect(origin: map.toScreen(p), size: .zero)
-                case .rect(let r):
-                    let a = map.toScreen(r.origin), c = map.toScreen(CGPoint(x: r.maxX, y: r.maxY))
-                    return CGRect(x: a.x, y: a.y, width: c.x - a.x, height: c.y - a.y)
+                case .point(let p): return CGRect(origin: o.place(p, map), size: .zero)
+                case .rect(let r): return o.place(r, map)
                 case .element: return .zero
                 }
             }
-            var parser = CommandStream(), skipped = 0
+            let backdrop = value(3).flatMap { NSImage(contentsOfFile: $0) }, dark = args.last == "dark"
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            func page(_ moment: Double?) -> some View {
+                ZStack(alignment: .topLeading) {
+                    if let backdrop { Image(nsImage: backdrop).resizable().frame(width: b.width, height: b.height) } else {
+                        LinearGradient(colors: [.white, Color(white: 0.86), Color(white: 0.3)], startPoint: .leading, endPoint: .trailing)
+                        VStack(alignment: .leading, spacing: 9) {
+                            ForEach(0..<40, id: \.self) { _ in
+                                Text(String(repeating: "Ordinary words on an ordinary page, to draw over. ", count: 6)).font(.system(size: 15)).foregroundStyle(.gray).lineLimit(1)
+                            }
+                        }.padding(20)
+                    }
+                    OverlayView(model: o.model, origin: b.origin, size: b.size, remove: { _ in }, still: true, moment: moment)
+                }.frame(width: b.width, height: b.height).clipped().environment(\.colorScheme, dark ? .dark : .light)
+            }
+            /// The same quarter-size grey picture the live feed gives, which never includes Tandem's own drawings.
+            func clutter() -> Clutter? {
+                let kept = (o.model.marks, o.model.pins, o.model.board, o.model.sketches), quiet = o.sheets
+                (o.model.marks, o.model.pins, o.model.board, o.model.sketches) = ([], [:], nil, [])
+                defer { (o.model.marks, o.model.pins, o.model.board, o.model.sketches) = kept }
+                guard let shot = ImageRenderer(content: page(nil)).cgImage else { return nil }
+                let w = Int(b.width / 4), h = Int(b.height / 4)
+                var pixels = [UInt8](repeating: 0, count: w * h)
+                CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)?
+                    .draw(shot, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return Clutter(GrayFrame(width: w, height: h, pixels: pixels), display: b, quiet: quiet)
+            }
+            var parser = CommandStream(), skipped = 0, reply = ""
             for c in parser.feed(text + "\n") {
                 switch c {
                 case .mark(let k, let t, let s):
@@ -85,8 +113,8 @@ enum DevTools {
                     if case .element = t { skipped += 1; continue }
                     if case .point = t, k.points { r = r.insetBy(dx: -22, dy: -22) }
                     o.add(k, at: r, anchor: nil, text: s)
-                case .line(let p): o.line(p.map(map.toScreen))
-                case .area(let p): o.line(p.map(map.toScreen), filled: true)
+                case .line(let p): o.line(p.map { o.place($0, map) })
+                case .area(let p): o.line(p.map { o.place($0, map) }, filled: true)
                 case .connect(let x, let y, let s): o.connect(box(x), box(y), s)
                 case .board(let s):
                     let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
@@ -95,29 +123,47 @@ enum DevTools {
                     let p = map.toScreen(CGPoint(x: 60, y: 90)), q = map.toScreen(CGPoint(x: size.width - 60, y: size.height - 60))
                     o.flow(n, cycle: cycle, in: CGRect(x: p.x, y: p.y, width: q.x - p.x, height: q.y - p.y))
                 case .link(let x, let y, let s): o.link(x, y, s)
+                case .sketch(let s): o.sketch(s, in: b, on: b, clutter())
                 case .card(let p, let l): o.card(p, l, in: b)
                 case .pin(let n, let p, let s): o.pin(n, p, s, in: b)
                 case .color(let x, let y): o.color(x, y)
                 case .pen(let w): o.width = w
                 case .big(let s): o.big(s, in: b)
                 case .clear: o.clear()
+                case .say(let s), .done(let s): reply = s
                 default: skipped += 1; print("not drawn: \(c)")
                 }
             }
-            let page = ZStack(alignment: .topLeading) {
-                LinearGradient(colors: [.white, Color(white: 0.86), Color(white: 0.3)], startPoint: .leading, endPoint: .trailing)
-                VStack(alignment: .leading, spacing: 9) {
-                    ForEach(0..<40, id: \.self) { _ in
-                        Text(String(repeating: "Ordinary words on an ordinary page, to draw over. ", count: 6)).font(.system(size: 15)).foregroundStyle(.gray).lineLimit(1)
-                    }
-                }.padding(20)
-                OverlayView(model: o.model, origin: b.origin, size: b.size, remove: { _ in }, still: true)
-            }.frame(width: b.width, height: b.height).clipped()
-            guard let image = ImageRenderer(content: page).cgImage,
+            o.endSketch()
+            if !reply.isEmpty {
+                let picture = clutter()
+                var bubble = Bubble(reply, scale: Bubble.scale(b))
+                bubble.origin = o.spot(for: bubble.size, on: b, picture)
+                bubble.dark = o.suits(dark: bubble.rect, picture)
+                o.model.bubble = bubble
+            }
+            guard let image = ImageRenderer(content: page(value(4).flatMap(Double.init))).cgImage,
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
             try? png.write(to: URL(fileURLWithPath: target))
             print("drew \(o.model.marks.count) marks, \(o.model.pins.count) cards, skipped \(skipped)")
             exit(0)
+        case "--say-test":
+            // Two replies and a late drawing, kept in memory. Prints what a person would see and when.
+            Task {
+                let o = Overlay(ax: AXReader(), stream: ScreenStream(), hidden: true), t0 = Date(), b = CGDisplayBounds(CGMainDisplayID())
+                let target = CGRect(x: b.minX + 300, y: b.maxY - 300, width: 120, height: 30)
+                o.say("The export button is down here.")
+                o.say("Press it to save a copy.")
+                var last = ""
+                while Date().timeIntervalSince(t0) < 9 {
+                    let t = Date().timeIntervalSince(t0)
+                    if t > 0.3, o.model.marks.isEmpty { o.add(.circle, at: target, anchor: nil, text: "") }
+                    let now = o.model.bubble.map { "\($0.text) at \(Int($0.origin.x)),\(Int($0.origin.y))\($0.rect.intersects(target) ? " COVERS TARGET" : "")" } ?? "nothing"
+                    if now != last { last = now; print(String(format: "%.1f s  ", t) + now) }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                exit(0)
+            }
         case "--draw-demo":
             let o = app.agent.overlay, b = CGDisplayBounds(CGMainDisplayID())
             func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: b.minX + x, y: b.minY + y, width: w, height: h) }
@@ -164,17 +210,18 @@ enum DevTools {
                 }
                 for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     NSApp.appearance = NSAppearance(named: appearance)
-                    for state in ["idle", "working", "answer", "approval", "error"] {
+                    for state in ["idle", "working", "answer", "approval", "error", "long"] {
                         a.phase = state == "working" ? .acting : state == "approval" ? .approval : .idle
                         a.log = state == "working" ? [Agent.Entry(text: "Clicking “New Message”")] : []
-                        a.message = state == "answer" ? "Your next meeting is at 3:00 PM with the design team. I circled it on the calendar." : state == "error" ? "Couldn’t reach Ollama. Is it running?" : ""
                         a.isError = state == "error"
+                        a.message = state == "long" ? String(repeating: "A long answer is easier to read in the panel, where it can scroll. ", count: 7) : state == "answer" ? "Your next meeting is at 3:00 PM with the design team. I circled it on the calendar." : state == "error" ? "Couldn’t reach Ollama. Is it running?" : ""
                         a.approval = state == "approval" ? "Click “Send” in Mail?" : nil
-                        app.panel.show()
+                        // Drawn without opening the panel, so whoever is using the Mac keeps the keyboard.
+                        app.panel.view?.window?.appearance = NSAppearance(named: appearance)
                         try? await Task.sleep(for: .milliseconds(400))
                         if let v = app.panel.view { save(v, "panel-\(state)-\(look)") }
                     }
-                    for tab in ["model", "behavior", "memory", "permissions"] {
+                    for tab in args.contains("--panel-only") ? [] : ["model", "behavior", "memory", "permissions"] {
                         let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: app.settings, tab: tab)))
                         w.isReleasedWhenClosed = false
                         w.orderFrontRegardless()

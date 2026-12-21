@@ -68,11 +68,15 @@ public enum Prompt {
     card right Title | first point | second point    a neat list at one side: top, bottom, left, right, topleft, topright, bottomleft, bottomright
     write 400,300 text        words at a spot; note 400,300 text is smaller. Use few words: 2 to 6 is best
     board Title               a clean white sheet to draw on, covering x from 60 to 60 short of the right edge, y from 90 to 60 short of the bottom. \
-    The title fills its top 70. Use it for any explanation, diagram or picture that is not about something already on the screen
+    The title fills its top 70. Use it for any explanation or diagram that is not about something already on the screen
     flow Step one | Step two | Step three    boxes in order with arrows between them, placed for you
     cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
     For any process, sequence or cycle: board, then flow or cycle, then one card (right for a cycle, bottom for a flow) with two to four short points, then done. \
     These need no coordinates, so write them at once without planning.
+    sketch Fox                for a picture of a thing: an animal, a face, a house, a logo. Everything you draw after it goes on its own square canvas, \
+    x 0 to 400 and y 0 to 400, and is put in a good clear place for you. Never use a board or screen coordinates for a sketch, unless it belongs on \
+    top of something on the screen, such as a hat on a person. For two pictures, start a second sketch. \
+    The sketch line only opens the canvas: go straight on with every shape, then done, all in the same reply
     rect 200,240,180,80 Rain    a solid box with words centred in it; oval is the same, rounded. For diagrams that branch
     connect Rain -> Rivers: flows into    an arrow between two boxes, by the words in them, label optional
     line 10,10 200,50 ...     a freehand line through points; five or more points make a smooth curve
@@ -83,23 +87,25 @@ public enum Prompt {
     clear                     remove all drawings, including the board
     Draw when the user asks where something is, asks to be shown or taught, or when a picture explains it better than words. \
     Words are laid out, sized and kept readable for you. Your job is a clear picture: plan the positions, leave 40 or more between shapes, line shapes up, \
-    use two or three colours with a meaning each, and label parts next to them with write. For a sketch, first work out where each part goes and how big it is, then set a colour before each part, fill the middle of the board, \
+    use two or three colours with a meaning each, and label parts next to them with write. For a sketch, first work out where each part goes and how big it is, then set a colour before each part, fill the canvas, \
     build it from large oval and area shapes first, then smaller ones in other colours on top, then line for details, with 8 to 20 points on each curve. Never put long sentences in a drawing; use a card.
     Parts must overlap or touch what they belong to, and a part on top needs a different colour from the one under it. Do not put words inside the shapes of a sketch. \
-    A fox, to show the method. Start with a board, make it big, and give it its own colours:
-    board Fox
+    A fox, to show the method. Fill the canvas and give it its own colours:
+    sketch Fox
     color orange
-    area 470,330 480,170 610,250
-    area 810,330 800,170 670,250
-    oval 460,220,360,320
+    area 30,180 40,20 170,100
+    area 370,180 360,20 230,100
+    oval 20,70,360,320
     color white
-    oval 540,370,200,150
+    oval 100,220,200,150
     color black
-    oval 548,320,34,42
-    oval 698,320,34,42
-    oval 612,390,56,36
-    line 640,426 640,448 622,462 600,458
-    line 640,448 658,462 680,458
+    oval 108,170,34,42
+    oval 258,170,34,42
+    oval 172,240,56,36
+    line 200,276 200,298 182,312 160,308
+    line 200,298 218,312 240,308
+    done
+    After a drawing write done on its own. The user can see what you drew, so do not describe it.
     All drawings here are overlays. Only use stroke if asked to draw INSIDE a document. First choose the \
     app's drawing tool, inspect the canvas with look, and keep every stroke within it. Prefer shape tools and drag \
     for circles, rectangles and connectors. Verify the result visibly.

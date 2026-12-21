@@ -20,7 +20,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     private var snapping = false
     private var talkStarted: Date?
     private var dragEnd: Task<Void, Never>?
-    private static let width: CGFloat = 452
+    private static let width: CGFloat = 420
 
     init(agent: Agent, voice: Voice, settings: Settings) {
         self.agent = agent
@@ -42,6 +42,11 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         let host = NSHostingView(rootView: PanelView(controller: self, agent: agent, voice: voice, settings: settings))
         host.sizingOptions = []
         panel.contentView = host
+        agent.overlay.panelFrame = { [weak self] in
+            guard let self, self.panel.isVisible else { return nil }
+            // Without the margin left for its shadow.
+            return Displays.flip(self.panel.frame.insetBy(dx: 20, dy: 20))
+        }
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         agent.onStop = { [weak voice] in voice?.stop(); voice?.hush() }
@@ -128,6 +133,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     func hide() {
         talkStarted = nil
         agent.stop()
+        agent.overlay.hush()
         agent.observer.resetFeed()
         voice.stop()
         voice.hush()
@@ -199,7 +205,7 @@ enum Look {
     static let cursor = pair(NSColor(red: 0.95, green: 0.6, blue: 0.05, alpha: 1), NSColor(red: 1, green: 0.76, blue: 0.2, alpha: 1))
 }
 
-/// One line. It only grows when there is an answer to read or a question to settle.
+/// One line. Replies appear on the screen itself, so it only grows for a decision, a problem or a long answer.
 struct PanelView: View {
     @ObservedObject var controller: PanelController
     @ObservedObject var agent: Agent
@@ -212,10 +218,10 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             bar
             if let p = voice.problem { note(p, Look.problem) }
-            if let a = agent.approval { question(a) } else if !outcome.isEmpty { answer }
+            if let a = agent.approval { question(a) } else if agent.inPanel { answer }
             if showsActivity { activity }
         }
-        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.16), radius: 14, y: 6))
+        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.14), radius: 14, y: 5))
         .overlay(shape.strokeBorder(Look.line))
         .padding(20)
         .fixedSize(horizontal: false, vertical: true)
@@ -227,10 +233,10 @@ struct PanelView: View {
         .task(id: settings.provider) { try? await settings.loadCatalog() }
     }
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .circular) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .circular) }
 
     private var bar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             SecondCursor(phase: agent.phase, listening: voice.listening, level: voice.level)
             TextField("", text: $controller.draft)
                 .textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(Look.text).focused($focused).onSubmit(controller.send)
@@ -242,24 +248,10 @@ struct PanelView: View {
                     }
                 }
                 .accessibilityLabel("Request").accessibilityHint(prompt)
-            Menu {
-                Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
-                if !(settings.catalog[settings.provider.rawValue] ?? []).isEmpty { ModelPicker(settings: settings).pickerStyle(.menu) }
-                Toggle("Show me how instead", isOn: $settings.guide)
-                Toggle("Show activity", isOn: $showsActivity)
-                Picker("Action speed", selection: $settings.speed) {
-                    ForEach(ActionSpeed.allCases) { Text($0.rawValue.capitalized).tag($0) }
-                }.pickerStyle(.menu)
-                Divider()
-                Button("New conversation", action: agent.newConversation)
-                Button("Clear drawings") { agent.overlay.clear() }
-                Divider()
-                Button("Settings…", action: controller.openSettings)
-                Button("Close Tandem panel", action: controller.hide)
-            } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+            // While it works, only what you might need in a hurry.
+            if !agent.running { more }
             Button { voice.toggle() } label: { Image(systemName: voice.listening ? "mic.fill" : "mic").font(.system(size: 13)) }
-                .buttonStyle(RoundButton(solid: voice.listening)).help("Talk (⌘D here, or hold right ⌘ in any app)")
+                .buttonStyle(RoundButton(solid: voice.listening, bare: true)).help("Talk (⌘D here, or hold right ⌘ in any app)")
                 .accessibilityLabel(voice.listening ? "Stop listening" : "Talk")
             if agent.running {
                 if agent.canPause || agent.phase == .suspended {
@@ -269,21 +261,40 @@ struct PanelView: View {
                     } label: {
                         Image(systemName: paused ? "play.fill" : "pause.fill").font(.system(size: 12))
                     }
-                    .buttonStyle(RoundButton(solid: false)).help(paused ? "Resume" : "Pause")
+                    .buttonStyle(RoundButton(solid: false, bare: true)).help(paused ? "Resume" : "Pause")
                     .accessibilityLabel(paused ? "Resume" : "Pause")
                 }
                 Button(action: agent.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
                     .buttonStyle(RoundButton(solid: true)).help("Stop (Esc twice)").accessibilityLabel("Stop")
             }
         }
-        .padding(.leading, 13).padding(.trailing, 9).frame(height: 48)
+        .padding(.leading, 12).padding(.trailing, 8).frame(height: 44)
+    }
+
+    private var more: some View {
+        Menu {
+            Picker("Use", selection: $settings.provider) { ForEach(ProviderKind.allCases) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+            if !(settings.catalog[settings.provider.rawValue] ?? []).isEmpty { ModelPicker(settings: settings).pickerStyle(.menu) }
+            Toggle("Show me how instead", isOn: $settings.guide)
+            Toggle("Show activity", isOn: $showsActivity)
+            Picker("Action speed", selection: $settings.speed) {
+                ForEach(ActionSpeed.allCases) { Text($0.rawValue.capitalized).tag($0) }
+            }.pickerStyle(.menu)
+            Divider()
+            Button("New conversation", action: agent.newConversation)
+            Button("Clear drawings") { agent.overlay.clear() }
+            Divider()
+            Button("Settings…", action: controller.openSettings)
+            Button("Close Tandem panel", action: controller.hide)
+        } label: { Image(systemName: "ellipsis").font(.system(size: 14)).foregroundStyle(Look.quiet).frame(width: 28, height: 28).contentShape(Circle()) }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
     }
 
     private var prompt: String {
         if voice.listening && !voice.partial.isEmpty { return voice.partial }
         if !agent.watchStatus.isEmpty { return agent.watchStatus }
         switch agent.phase {
-        case .idle: return voice.listening ? "Listening…" : settings.guide ? "What should I show you?" : "What should I do?"
+        case .idle: return !agent.aside.isEmpty && !voice.listening ? agent.aside : voice.listening ? "Listening…" : settings.guide ? "What should I show you?" : "What should I do?"
         case .thinking: return agent.log.last?.text ?? "Thinking…"
         case .acting: return agent.log.last?.text ?? "Working…"
         case .paused: return "Paused while you use the Mac"
@@ -302,6 +313,7 @@ struct PanelView: View {
                 Text("\(agent.turns) model turns · \(agent.picturesSent) new images")
                     .monospacedDigit().foregroundStyle(Look.quiet)
             }
+            if !agent.message.isEmpty, !agent.inPanel { Text(agent.message).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
             if agent.log.isEmpty {
                 Text("No app actions yet").foregroundStyle(Look.quiet)
             } else {
@@ -322,23 +334,17 @@ struct PanelView: View {
         .padding(.horizontal, 18).padding(.bottom, 16)
     }
 
-    /// What to leave on show: the reply, or the last thing done if there was no reply.
-    private var outcome: String {
-        if !agent.message.isEmpty { return agent.message }
-        return agent.running ? "" : agent.log.last?.text ?? ""
-    }
-
     private var answer: some View {
         ScrollView {
-            note(outcome, agent.isError ? Look.problem : Look.text)
+            note(agent.message, agent.isError ? Look.problem : Look.text)
         }
-        .frame(maxHeight: 200).fixedSize(horizontal: false, vertical: true)
+        .scrollIndicators(.never).frame(maxHeight: 200).fixedSize(horizontal: false, vertical: true).clipShape(shape)
     }
 
     private func note(_ text: String, _ color: Color) -> some View {
         Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(color).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 43).padding(.trailing, 20).padding(.bottom, 16)
+            .padding(.leading, 40).padding(.trailing, 18).padding(.bottom, 16)
     }
 
     private func question(_ text: String) -> some View {
@@ -352,7 +358,7 @@ struct PanelView: View {
                 Button("Don’t") { agent.decide(false) }.buttonStyle(PillButton(solid: false))
             }
         }
-        .padding(.leading, 43).padding(.trailing, 20).padding(.bottom, 16)
+        .padding(.leading, 40).padding(.trailing, 18).padding(.bottom, 16)
     }
 }
 
@@ -385,9 +391,10 @@ struct PillButton: ButtonStyle {
 
 struct RoundButton: ButtonStyle {
     let solid: Bool
+    var bare = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(solid ? Look.surface : Look.text)
-            .frame(width: 30, height: 30).background(solid ? Look.text : Look.wash, in: Circle())
+        configuration.label.foregroundStyle(solid ? Look.surface : bare ? Look.quiet : Look.text)
+            .frame(width: 28, height: 28).background(solid ? Look.text : bare ? .clear : Look.wash, in: Circle())
             .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Circle())
     }
 }

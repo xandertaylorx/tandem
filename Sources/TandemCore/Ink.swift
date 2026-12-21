@@ -16,13 +16,26 @@ public struct RGB: Equatable, Sendable {
         "lime": 0x9BE22D, "mint": 0x4FE0C0, "teal": 0x2AB8C6, "cyan": 0x4CD2FF, "turquoise": 0x2AD4C9, "blue": 0x2F8CFF,
         "navy": 0x1F3A8A, "indigo": 0x5E5CE6, "purple": 0xAF52DE, "violet": 0x9B5CFF, "magenta": 0xFF3DBE, "pink": 0xFF5C93,
         "brown": 0xA2744A, "tan": 0xD2B48C, "white": 0xFFFFFF, "black": 0x1B1A19, "gray": 0x8E8E93, "grey": 0x8E8E93, "silver": 0xC7C7CC,
+        "sky": 0x87CEEB, "skyblue": 0x87CEEB, "forestgreen": 0x2E8B3D, "forest": 0x2E8B3D, "olive": 0x808000, "saddlebrown": 0x8B4513,
+        "sienna": 0xA0522D, "peru": 0xCD853F, "chocolate": 0x7B4A2B, "firebrick": 0xB22222, "crimson": 0xDC143C, "maroon": 0x800000,
+        "coral": 0xFF7F50, "salmon": 0xFA8072, "tomato": 0xFF6347, "peach": 0xFFCBA4, "beige": 0xF5E9D0, "cream": 0xFFF6DC, "ivory": 0xFFFFF0,
+        "wheat": 0xF5DEB3, "khaki": 0xE6D690, "lavender": 0xC9B8F0, "charcoal": 0x36454F, "slate": 0x64748B,
     ]
 
     public init?(name: String) {
         let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
-        for prefix in ["", "light", "dark", "bright"] where key.hasPrefix(prefix) {
-            if let hex = Self.named[String(key.dropFirst(prefix.count))] { self.init(hex: hex); return }
+        if let hex = Self.named[key] { self.init(hex: hex); return }
+        // Shades: towards white, or towards black.
+        for (prefix, target, share) in [("light", 1.0, 0.5), ("pale", 1, 0.6), ("dark", 0, 0.38), ("deep", 0, 0.3), ("bright", 0, 0), ("hot", 0, 0)] where key.hasPrefix(prefix) {
+            if let hex = Self.named[String(key.dropFirst(prefix.count))] {
+                let c = RGB(hex: hex)
+                func mix(_ v: Double) -> Double { v + (target - v) * share }
+                self.init(mix(c.r), mix(c.g), mix(c.b))
+                return
+            }
         }
+        // “seagreen” is not on the list, but it is certainly a green.
+        if let base = Self.named.keys.filter({ $0.count > 2 && key.hasSuffix($0) }).max(by: { $0.count < $1.count }) { self.init(hex: Self.named[base]!); return }
         guard key.count == 6, let n = UInt32(key, radix: 16) else { return nil }
         self.init(hex: n)
     }
