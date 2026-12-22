@@ -4,7 +4,12 @@ import TandemCore
 /// Shapes that run together where they are close, like drops of water. Blurring them and then keeping only what is
 /// dense enough makes the necks between them.
 struct Liquid: View {
-    enum Part { case drop(CGPoint, CGFloat); case box(CGRect, CGFloat) }
+    enum Part { case drop(CGPoint, CGFloat); case box(CGRect, CGFloat)
+        /// A drop stretched along the way it flies.
+        case streak(CGPoint, CGFloat, angle: Double, by: CGFloat)
+        /// Thick at one end, thin at the other.
+        case neck(CGPoint, CGPoint, CGFloat, CGFloat)
+    }
     let parts: [Part]
     let color: Color
     var softness: CGFloat = 7
@@ -18,6 +23,11 @@ struct Liquid: View {
                         layer.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.white))
                     case .box(let r, let corner) where r.width > 0 && r.height > 0:
                         layer.fill(Path(roundedRect: r, cornerRadius: min(corner, r.height / 2, r.width / 2), style: .continuous), with: .color(.white))
+                    case .streak(let c, let r, let angle, let by) where r > 0.3:
+                        let oval = Path(ellipseIn: CGRect(x: -r * by, y: -r / by, width: r * by * 2, height: r / by * 2))
+                        layer.fill(oval.applying(CGAffineTransform(translationX: c.x, y: c.y).rotated(by: angle)), with: .color(.white))
+                    case .neck(let a, let b, let ra, let rb) where max(ra, rb) > 0.3:
+                        layer.fill(Wet.taper(a, b, max(0, ra), max(0, rb)), with: .color(.white))
                     default: break
                     }
                 }

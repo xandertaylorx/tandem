@@ -307,12 +307,29 @@ final class Actuator {
     }
 
     /// Asks an app to close, the same as choosing Quit. It can still stop to ask about unsaved work.
+    /// Told where an app's window was, once the app really has closed.
+    var onClosed: (CGRect) -> Void = { _ in }
+
+    /// An app's front window, if it can be seen. Not when it fills a display or is behind something else.
+    static func window(of pid: pid_t) -> CGRect? {
+        let all = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).filter { $0[kCGWindowLayer as String] as? Int == 0 }
+        func frame(_ w: [String: Any]) -> CGRect { (w[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero }
+        guard let i = all.firstIndex(where: { $0[kCGWindowOwnerPID as String] as? pid_t == pid && frame($0).width > 120 && frame($0).height > 80 }) else { return nil }
+        let r = frame(all[i]), screen = CGDisplayBounds(Displays.holding(r)), area = r.width * r.height
+        guard r.width < screen.width || r.height < screen.height else { return nil }
+        let covered = all[..<i].filter { $0[kCGWindowOwnerPID as String] as? pid_t != pid }.map { let c = frame($0).intersection(r); return c.isNull ? 0 : c.width * c.height }.max() ?? 0
+        return covered < area * 0.4 ? r : nil
+    }
+
     func quit(app name: String) async -> Outcome {
         guard let url = Apps.find(name) else { return .failed("there is no app called \(name)") }
         guard let app = Self.running(url) else { return .failed("\(name) is not open") }
         guard !interrupted else { return stopped }
+        // Where it was, read before it goes.
+        let frame = Self.window(of: app.processIdentifier)
         guard app.terminate() else { return .failed("\(name) did not accept the request to close") }
         for _ in 0..<60 where !app.isTerminated { try? await Task.sleep(for: .milliseconds(20)) }
+        if app.isTerminated, let frame { onClosed(frame) }
         return app.isTerminated ? .ok : .failed("\(app.localizedName ?? name) has not closed yet. It may be asking about unsaved work")
     }
 

@@ -78,6 +78,7 @@ final class Agent: ObservableObject {
         self.settings = settings
         actuator = Actuator(ax: observer.ax)
         overlay = Overlay(ax: observer.ax, stream: observer.stream)
+        actuator.onClosed = { [weak self] in self?.overlay.play(.closed($0, small: false)) }
         actuator.showPointer = { [weak self] in self?.overlay.movePointer($0, $1) }
         input.onStop = { [weak self] in self?.stop() }
         input.onPointer = { [weak self] in self?.overlay.pointerMoved() }

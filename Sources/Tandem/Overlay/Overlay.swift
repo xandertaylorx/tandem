@@ -900,6 +900,7 @@ final class Overlay {
 
     func remove(_ id: UUID) {
         if model.bubble?.id == id { talking?.cancel(); talking = nil; waiting = []; withAnimation(.easeOut(duration: 0.15)) { model.bubble = nil } }
+        if let r = closable.first(where: { $0.0 == id })?.1 { play(.closed(r, small: true)) }
         model.marks.removeAll { $0.id == id || $0.sketch == id }
         model.sketches.removeAll { $0.id == id }
         for (name, pin) in model.pins where pin.id == id { model.pins[name] = nil }

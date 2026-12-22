@@ -355,6 +355,12 @@ enum DevTools {
                 let s = Splash(kind: .heard(CGPoint(x: 0, y: 0), 30))
                 SplashView(splash: s, animate: true)
             }
+            strip("close", CGSize(width: 620, height: 620), [0.02, 0.12, 0.2, 0.3, 0.4, 0.55, 0.85]) { _ in
+                SplashView(splash: Splash(kind: .closed(CGRect(x: 0, y: 0, width: 260, height: 400), small: false)), animate: true)
+            }
+            strip("close-card", CGSize(width: 440, height: 380), [0.02, 0.15, 0.3, 0.42, 0.6]) { _ in
+                SplashView(splash: Splash(kind: .closed(CGRect(x: 0, y: 0, width: 360, height: 260), small: true)), animate: true)
+            }
             exit(0)
         case "--ui-shots":
             guard let dir = value(1) else { return false }

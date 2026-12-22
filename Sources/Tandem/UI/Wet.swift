@@ -12,6 +12,31 @@ enum Wet {
     /// Numbers from 0 to 1 that are always the same for the same drop.
     static func chance(_ i: Int, _ k: Double) -> Double { let v = sin(Double(i) * k) * 43758.5; return v - v.rounded(.down) }
 
+    /// A line that is thicker at one end, with round ends.
+    static func taper(_ a: CGPoint, _ b: CGPoint, _ ra: CGFloat, _ rb: CGFloat) -> Path {
+        let d = max(0.001, hypot(b.x - a.x, b.y - a.y)), n = CGVector(dx: -(b.y - a.y) / d, dy: (b.x - a.x) / d)
+        var p = Path { p in
+            p.move(to: CGPoint(x: a.x + n.dx * ra, y: a.y + n.dy * ra)); p.addLine(to: CGPoint(x: b.x + n.dx * rb, y: b.y + n.dy * rb))
+            p.addLine(to: CGPoint(x: b.x - n.dx * rb, y: b.y - n.dy * rb)); p.addLine(to: CGPoint(x: a.x - n.dx * ra, y: a.y - n.dy * ra))
+            p.closeSubpath()
+        }
+        for (c, r) in [(a, ra), (b, rb)] { p = p.union(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))) }
+        return p
+    }
+
+    /// A rounded box whose edge ripples by up to `drift`.
+    static func ripple(_ r: CGRect, corner: CGFloat, drift: CGFloat, _ time: Double) -> Path {
+        let c = min(corner, r.width / 2, r.height / 2), box = Path(roundedRect: r, cornerRadius: c)
+        guard drift > 0.05, r.width > 1, r.height > 1 else { return box }
+        let n = 96
+        return Smooth(points: (0..<n).map { i in
+            let p = box.trimmedPath(from: 0, to: max(0.0005, Double(i) / Double(n))).currentPoint ?? CGPoint(x: r.midX, y: r.minY)
+            let y = p.y - r.midY, x = p.x - r.midX
+            return CGPoint(x: p.x + drift * 0.65 * (sin(y * 0.034 + time * 1.9) + 0.55 * sin(y * 0.081 - time * 2.6)),
+                           y: p.y + drift * 0.65 * (sin(x * 0.036 - time * 1.7) + 0.55 * sin(x * 0.076 + time * 2.3)))
+        }, closed: true).path(in: .zero)
+    }
+
     /// Runs shapes together where they are close: blurred, cut where they are dense enough, then softened by a hair so the
     /// edge is not jagged. `draw` fills in white.
     static func join(_ g: GraphicsContext, _ color: Color, blur: CGFloat, _ draw: (inout GraphicsContext) -> Void) {
