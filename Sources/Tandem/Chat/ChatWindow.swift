@@ -81,7 +81,7 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 header(sidebar)
                 if let c = model.chat { Conversation(chat: c, model: model, live: model.reply).id(c.id) } else {
-                    Welcome(born: opened).frame(maxWidth: .infinity, maxHeight: .infinity).id(opened)
+                    Welcome(born: opened, choose: { model.draft = $0.words }).frame(maxWidth: .infinity, maxHeight: .infinity).id(opened)
                 }
                 if let p = model.problem {
                     Text(p).font(.system(size: 13)).foregroundStyle(Look.problem).textSelection(.enabled).padding(.horizontal, 24).padding(.bottom, 8)
@@ -137,6 +137,7 @@ private struct Sidebar: View {
     @State private var renaming: UUID?
     @State private var title = ""
     @State private var deleting: Chat?
+    @State private var over: UUID?
     @Namespace private var drop
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -194,10 +195,11 @@ private struct Sidebar: View {
                 else if model.live[c.id] != nil, !on { Circle().fill(Look.accent).frame(width: 6, height: 6).accessibilityLabel("Answering") }
             }
             .padding(.horizontal, 12).frame(height: 32)
-            .background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "on", in: drop) } }
+            .background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "on", in: drop) } else if over == c.id { Capsule().fill(Look.wash) } }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .onHover { if $0 { over = c.id } else if over == c.id { over = nil } }
         .contextMenu {
             Button("Rename…") { title = c.title; renaming = c.id }
             Button("Delete…", role: .destructive) { deleting = c }
@@ -212,12 +214,21 @@ private struct Conversation: View {
     let model: ChatModel
     let live: LiveReply?
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var away = false
+    @State private var jumps = 0
+    /// How many messages are shown. A chat opens at its end at once, a few earlier ones follow while you read, and the rest
+    /// of a very long one waits to be asked for.
+    @State private var shown = 6
+    private static let plenty = 40
 
     var body: some View {
         GeometryReader { g in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    ForEach(chat.messages) { m in
+                    if shown >= Self.plenty, chat.messages.count > shown {
+                        Button("Show earlier messages") { shown += 80 }.buttonStyle(QuietButton()).frame(maxWidth: .infinity)
+                    }
+                    ForEach(chat.messages.suffix(shown)) { m in
                         if m.role == .user { Said(message: m, pours: m.id == model.fresh && !still) } else {
                             Answer(message: m, last: m.id == chat.messages.last?.id && live == nil, retry: model.retry,
                                    undo: model.undoable[m.id].map { c in (c.count, { model.undo(m.id) }) })
@@ -227,9 +238,19 @@ private struct Conversation: View {
                 }
                 .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14).frame(maxWidth: 780).frame(maxWidth: .infinity)
                 .frame(minHeight: g.size.height, alignment: .top)
-                .background(Follow(sent: model.fresh))
+                .background(Follow(sent: model.fresh, jumps: jumps, away: { a in DispatchQueue.main.async { away = a } }))
             }
+            .task { while shown < Self.plenty, shown < chat.messages.count { try? await Task.sleep(for: .milliseconds(60)); if Task.isCancelled { return }; shown += 2 }; shown = max(shown, Self.plenty) }
+            .environment(\.column, min(780, g.size.width) - 56)
+            // Words slip out of sight softly at both ends.
+            .overlay(alignment: .top) { edge(.top, 14) }.overlay(alignment: .bottom) { edge(.bottom, 24) }
+            .overlay(alignment: .bottom) { if away { JumpDrop { jumps += 1 }.padding(.bottom, 10).transition(.scale(scale: 0.3, anchor: .bottom).combined(with: .opacity)) } }
+            .animation(still ? nil : .easeOut(duration: 0.18), value: away)
         }
+    }
+
+    private func edge(_ side: UnitPoint, _ height: CGFloat) -> some View {
+        LinearGradient(colors: [Look.surface, Look.surface.opacity(0)], startPoint: side, endPoint: side == .top ? .bottom : .top).frame(height: height).padding(.trailing, 16).allowsHitTesting(false)
     }
 }
 
@@ -281,20 +302,28 @@ private struct Arriving: View {
     var body: some View {
         let pieces = Deed.split(live.shown)
         VStack(alignment: .leading, spacing: 10) {
-            Parts(parts: live.parts, ask: live.ask, decide: decide)
+            Parts(parts: live.parts, ask: live.ask, decide: decide, fresh: true, more: more(pieces.first))
             ForEach(Array(pieces.enumerated()), id: \.offset) { i, p in
                 switch p {
-                case .words(let t): Reply(text: t, arriving: live.finished == nil && i == pieces.count - 1).equatable()
-                case .deed(let d): StepRow(step: Step(d))
+                case .words(let t): Reply(text: t, arriving: live.finished == nil && i == pieces.count - 1, fresh: true).equatable()
+                case .deed(let d): StepRow(step: Step(d), joined: i + 1 < pieces.count && more(pieces[i + 1]))
                 case .unfinished(let what, let about): StepRow(step: coming(what, about))
                 }
             }
             // Something already shows that it is busy, or it is your turn.
-            if live.ask == nil, !live.parts.contains(where: { $0.step?.state == .running }) {
+            if live.ask == nil, !live.parts.contains(where: { $0.step?.state == .running }), !drawing(pieces.last) {
                 Simmer(ending: live.finished).padding(.leading, -10).padding(.vertical, -8)
                     .accessibilityElement().accessibilityLabel("Answering")
             }
         }
+    }
+
+    private func more(_ p: Deed.Piece?) -> Bool { switch p { case .deed, .unfinished: return true; default: return false } }
+
+    /// A drawing on its way has a drop of its own.
+    private func drawing(_ p: Deed.Piece?) -> Bool {
+        guard case .words(let t) = p, !t.hasSuffix("```"), let r = t.range(of: "```", options: .backwards) else { return false }
+        return Drawn.draws(String(t[r.upperBound...].prefix { !$0.isNewline }).trimmingCharacters(in: .whitespaces))
     }
 
     /// An action that is still being written, shown by its name instead of as code.
@@ -315,10 +344,15 @@ private struct Parts: View {
     let parts: [Chat.Part]
     var ask: LiveReply.Ask?
     var decide: (Bool, Bool) -> Void = { _, _ in }
+    var fresh = false
+    /// Another step is on its way after these.
+    var more = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(parts) { p in
-                if let s = p.step { StepRow(step: s, ask: ask?.step == s.id ? ask : nil, decide: decide) } else if let t = p.text { Reply(text: t).equatable() }
+            ForEach(Array(parts.enumerated()), id: \.element.id) { i, p in
+                if let s = p.step {
+                    StepRow(step: s, ask: ask?.step == s.id ? ask : nil, joined: i + 1 < parts.count ? parts[i + 1].step != nil : more, decide: decide)
+                } else if let t = p.text { Reply(text: t, fresh: fresh).equatable() }
             }
         }
     }
@@ -379,8 +413,7 @@ private struct Composer: View {
                     Button(action: model.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
                         .buttonStyle(RoundButton(solid: true)).disabled(stopping).help("Stop").accessibilityLabel("Stop")
                 } else {
-                    Button(action: model.send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                        .buttonStyle(RoundButton(solid: !empty)).disabled(empty).help("Send (Return)").accessibilityLabel("Send")
+                    Button(action: model.send) { SendDrop(full: !empty) }.buttonStyle(.plain).disabled(empty).help("Send (Return)").accessibilityLabel("Send")
                 }
             }
     }

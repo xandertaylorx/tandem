@@ -184,6 +184,7 @@ struct Board: Equatable {
 struct BoardView: View {
     let board: Board
     let area: CGRect
+    var paper = true
     var body: some View {
         let k = board.scale
         VStack(alignment: .leading, spacing: 0) {
@@ -201,7 +202,7 @@ struct BoardView: View {
         }
         .foregroundStyle(Color(board.ink)).padding(board.pad)
         .frame(width: area.width, height: area.height, alignment: .topLeading)
-        .background(Paper(color: board.paper, radius: 20)).offset(x: area.minX, y: area.minY)
+        .background { if paper { Paper(color: board.paper, radius: 20) } }.offset(x: area.minX, y: area.minY)
     }
 }
 

@@ -86,6 +86,8 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
         For that, tell the user to ask Tandem’s bar at the top of the screen.
         Today is \(day.string(from: now)).
 
+        \(Prompt.drawing)
+
         \(Deed.guide)
         """
         let own = instructions.trimmingCharacters(in: .whitespacesAndNewlines)

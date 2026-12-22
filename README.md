@@ -64,6 +64,10 @@ The microphone remains available while Tandem works. Stop or double Escape ends 
 
 ## Chat and code
 
+Ask for a chart, a diagram or a picture and it appears in the reply. The chat and the on-screen drawings share the same drawing code, so every kind works in both, and you can copy one as a picture.
+
+![A budget as a pie chart and then as bars, inside a chat](docs/media/chat-chart.jpg)
+
 ![Tandem's chat window asking before it changes a file, with a terminal beside it](docs/media/chat-terminal.jpg)
 
 Say "go to my paper shop project and fix the tests", or choose a folder under the message box. It is built to work with any model Tandem supports, because the model asks for each step in plain text and the app carries it out. So far it has mostly been tested with Claude Haiku 5.5.

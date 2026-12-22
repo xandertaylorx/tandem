@@ -58,6 +58,49 @@ final class SmoothTest: NSObject {
         window.close()
     }
 
+    /// The same for the chat window.
+    func chat(_ settings: Settings, only: String?) async {
+        let screen = NSScreen.main!
+        window = NSPanel(contentRect: NSRect(x: screen.frame.midX - 620, y: screen.frame.midY - 400, width: 1240, height: 800), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.level = .screenSaver; window.alphaValue = 0.004; window.ignoresMouseEvents = true; window.hasShadow = false
+        let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [unowned self] _, what in
+            MainActor.assumeIsolated {
+                if what == .afterWaiting { woke = CACurrentMediaTime() } else if woke > 0 { work.append(CACurrentMediaTime() - woke); woke = 0 }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
+        func talk(_ n: Int, _ title: String) -> Chat {
+            var c = Chat(); c.title = title
+            for i in 0..<n { c.messages.append(.init(role: i % 2 == 0 ? .user : .assistant, text: i % 2 == 0 ? "Question \(i): how does this work?" : ChatTest.long(i))) }
+            return c
+        }
+        let short = talk(4, "Short"), long = talk(200, "Long")
+        let all: [(String, Double, (ChatModel) -> Void)] = [
+            ("nothing", 1, { $0.preview([short], short.id) }),
+            ("welcome", 2, { $0.preview([short], nil) }),
+            ("send", 1.4, { var c = short; let q = Chat.Message(role: .user, text: "And what about this?"); c.messages.append(q); $0.preview([c], c.id, live: LiveReply(), fresh: q.id) }),
+            ("send button", 1.2, { $0.preview([short], short.id); $0.draft = "Hello" }),
+            ("long reply", 6, { let r = LiveReply(); $0.preview([short], short.id, live: r)
+                Task { for i in 0..<60 { r.add(String(ChatTest.long(i).prefix(140)) + "\n\n"); try? await Task.sleep(for: .milliseconds(80)) } } }),
+            ("drawing", 2.6, { let r = LiveReply(); $0.preview([short], short.id, live: r); r.add("Here.\n\n```draw\nboard Pounds\nchart 2015 1.53 | 2016 1.36 | 2017 1.29 | 2018 1.33 | 2019 1.28 | 2020 1.28 | 2021 1.38 | 2022 1.24\n```\n") }),
+            ("open long", 1.6, { $0.preview([long, short], long.id) }),
+        ]
+        for i in 0..<3 {
+            let t = CACurrentMediaTime()
+            _ = Drawn.make("board Pounds\nchart 2015 1.5\(i) | 2016 1.36 | 2017 1.29 | 2018 1.33 | 2019 1.28", dark: false, born: .distantPast)
+            print(String(format: "laying out a drawing: %.1f ms", (CACurrentMediaTime() - t) * 1000))
+        }
+        print("chat          frames  late  drawn/s  uneven   worst   busy avg   busy worst (ms)")
+        for (name, time, play) in all where only == nil || only == name {
+            let m = ChatModel(settings: settings, store: ChatStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("tandem-smooth-\(UUID().uuidString)")))
+            m.preview([short], short.id)
+            window.contentView = NSHostingView(rootView: ChatView(model: m, side: Side(), settings: settings, openSettings: {}))
+            window.orderFrontRegardless()
+            await measure(name, time) { play(m) }
+        }
+        window.close()
+    }
+
     private func measure(_ name: String, _ time: Double, _ play: () -> Void) async {
         try? await Task.sleep(for: .milliseconds(250))
         let link = window.contentView!.displayLink(target: self, selector: #selector(tick))

@@ -6,6 +6,7 @@ extension Look {
     /// What the user said sits on this. Solid, because liquid has no see-through edges.
     static let said = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? tone(0x3A3835) : tone(0xE8E6DC) })
     static let side = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? tone(0x191817) : tone(0xF1EFE7) })
+    static let pill = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? tone(0x2A2826) : tone(0xF1EFE7) })
     static let raised = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? tone(0x2A2826) : tone(0xFFFFFF) })
 }
 
@@ -76,8 +77,24 @@ struct Simmer: View {
 /// An empty chat: two drops fall together and become the mark.
 struct Welcome: View {
     let born: Date
+    var choose: (Idea) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
+        VStack(spacing: 26) {
+            mark
+            // Two rows when they do not fit in one.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ideas(0..<4) }
+                VStack(spacing: 8) { HStack(spacing: 8) { ideas(0..<2) }; HStack(spacing: 8) { ideas(2..<4) } }
+            }
+        }.padding(.horizontal, 20)
+    }
+
+    private func ideas(_ r: Range<Int>) -> some View {
+        ForEach(r, id: \.self) { i in IdeaDrop(idea: Idea.all[i], born: born, delay: 0.55 + 0.08 * Double(i)) { choose(Idea.all[i]) } }
+    }
+
+    private var mark: some View {
         Clock(born: born, life: 1.6, animate: !still) { t in
             let k = Wet.spring(t * 1.1), join = CGFloat(Wet.out(t / 0.5)), c: CGFloat = 70, R: CGFloat = 34
             VStack(spacing: 18) {
@@ -108,38 +125,20 @@ struct Welcome: View {
 struct Reply: View, Equatable {
     let text: String
     var arriving = false
+    /// Drawings in it are new, so they draw themselves in.
+    var fresh = false
 
     var body: some View {
-        let blocks = Markdown.parse(text)
+        let blocks = Markdown.parse(text), open = arriving && !text.hasSuffix("```") && !text.hasSuffix("```\n")
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in block(b, last: arriving && i == blocks.count - 1) }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
+                let last = arriving && i == blocks.count - 1
+                Piece(block: b, last: last, open: last && open, fresh: fresh).equatable()
+            }
         }
         .foregroundStyle(Look.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         // Replies are written by a model. Only ordinary links may be opened from them.
         .environment(\.openURL, OpenURLAction { ["https", "http", "mailto"].contains($0.scheme?.lowercased() ?? "") ? .systemAction : .discarded })
-    }
-
-    @ViewBuilder private func block(_ b: Markdown.Block, last: Bool) -> some View {
-        switch b {
-        case .heading(let level, let t):
-            words(t, last).font(Look.words(level == 1 ? 22 : level == 2 ? 19 : 17).weight(.semibold)).padding(.top, 5)
-        case .text(let t): words(t, last).font(Look.words(16)).lineSpacing(5)
-        case .item(let depth, let mark, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text(mark).font(Look.words(16)).monospacedDigit().foregroundStyle(mark == "•" ? Look.accent : Look.quiet).frame(minWidth: 14, alignment: .trailing)
-                words(t, last).font(Look.words(16)).lineSpacing(5)
-            }.padding(.leading, CGFloat(depth) * 20).padding(.top, -3)
-        case .quote(let t):
-            words(t, last).font(Look.words(16)).lineSpacing(5).foregroundStyle(Look.quiet).padding(.leading, 14)
-                .overlay(alignment: .leading) { Capsule().fill(Look.accent).frame(width: 3) }
-        case .code(let language, let t): CodeBox(language: language, code: t)
-        case .table(let rows): TableBox(rows: rows)
-        case .rule: Rectangle().fill(Look.line).frame(height: 1).padding(.vertical, 4)
-        }
-    }
-
-    private func words(_ t: String, _ last: Bool) -> some View {
-        Text(Self.styled(last ? Markdown.tidy(t) : t, fading: last)).fixedSize(horizontal: false, vertical: true)
     }
 
     static func styled(_ t: String, fading: Bool = false) -> AttributedString {
@@ -159,6 +158,39 @@ struct Reply: View, Equatable {
             }
         }
         return s
+    }
+}
+
+/// One block of a reply. While more arrives, only the last one changes and has to be drawn again.
+private struct Piece: View, Equatable {
+    let block: Markdown.Block
+    let last: Bool
+    /// Still being written.
+    let open: Bool
+    let fresh: Bool
+
+    var body: some View {
+        switch block {
+        case .heading(let level, let t):
+            words(t, last).font(Look.words(level == 1 ? 22 : level == 2 ? 19 : 17).weight(.semibold)).padding(.top, 5)
+        case .text(let t): words(t, last).font(Look.words(16)).lineSpacing(5)
+        case .item(let depth, let mark, let t):
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text(mark).font(Look.words(16)).monospacedDigit().foregroundStyle(mark == "•" ? Look.accent : Look.quiet).frame(minWidth: 14, alignment: .trailing)
+                words(t, last).font(Look.words(16)).lineSpacing(5)
+            }.padding(.leading, CGFloat(depth) * 20).padding(.top, -3)
+        case .quote(let t):
+            words(t, last).font(Look.words(16)).lineSpacing(5).foregroundStyle(Look.quiet).padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(Look.accent).frame(width: 3) }
+        case .code(let language, let t) where Drawn.draws(language): DrawingCard(source: t, ready: !open, fresh: fresh).equatable()
+        case .code(let language, let t): CodeBox(language: language, code: t)
+        case .table(let rows): TableBox(rows: rows)
+        case .rule: Rectangle().fill(Look.line).frame(height: 1).padding(.vertical, 4)
+        }
+    }
+
+    private func words(_ t: String, _ last: Bool) -> some View {
+        Text(Reply.styled(last ? Markdown.tidy(t) : t, fading: last)).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -186,7 +218,7 @@ struct QuietButton: ButtonStyle {
     }
 }
 
-private struct CodeBox: View {
+struct CodeBox: View {
     let language: String
     let code: String
     var body: some View {
@@ -225,10 +257,15 @@ private struct TableBox: View {
 struct Follow: NSViewRepresentable {
     /// Goes back to the end when this changes.
     let sent: UUID?
+    var jumps = 0
+    /// Told when you scroll away from the newest words, and when you are back.
+    var away: (Bool) -> Void = { _ in }
 
     final class Tail: NSView {
         var sent: UUID?
-        private(set) var pinned = true
+        var jumps = 0
+        var away: (Bool) -> Void = { _ in }
+        private(set) var pinned = true { didSet { if pinned != oldValue { away(!pinned) } } }
         private var watching: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
@@ -264,10 +301,11 @@ struct Follow: NSViewRepresentable {
         func jump() { pinned = true; follow() }
     }
 
-    func makeNSView(context: Context) -> Tail { let t = Tail(); t.sent = sent; return t }
+    func makeNSView(context: Context) -> Tail { let t = Tail(); t.sent = sent; t.jumps = jumps; t.away = away; return t }
     func updateNSView(_ view: Tail, context: Context) {
-        guard view.sent != sent else { return }
+        guard view.sent != sent || view.jumps != jumps else { return }
         view.sent = sent
+        view.jumps = jumps
         DispatchQueue.main.async { view.jump() }
     }
 }

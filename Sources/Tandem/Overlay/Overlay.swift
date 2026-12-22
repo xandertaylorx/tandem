@@ -94,6 +94,8 @@ final class Overlay {
     private var waiting: [(text: String, stays: Bool)] = []
     private var talking: Task<Void, Never>?
     var width = 3.0
+    /// The room for a drawing that goes in a page and not on a display.
+    var page: CGRect?
 
     /// `hidden` keeps everything in memory, for drawing to a file.
     init(ax: AXReader, stream: ScreenStream, hidden: Bool = false) {
@@ -206,7 +208,7 @@ final class Overlay {
     }
 
     private func visible(_ bounds: CGRect) -> CGRect {
-        NSScreen.screens.map { Displays.flip($0.visibleFrame) }.first { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? bounds
+        page ?? NSScreen.screens.map { Displays.flip($0.visibleFrame) }.first { bounds.contains(CGPoint(x: $0.midX, y: $0.midY)) } ?? bounds
     }
 
     /// Paper of Tandem's own, which hides whatever the picture shows there.
@@ -521,7 +523,7 @@ final class Overlay {
     }
 
     private func bounds(_ r: CGRect) -> CGRect {
-        CGDisplayBounds(Displays.holding(r.width > 0 ? r : r.insetBy(dx: -1, dy: -1)))
+        page ?? CGDisplayBounds(Displays.holding(r.width > 0 ? r : r.insetBy(dx: -1, dy: -1)))
     }
 
     /// Every piece of text already on show, plus the lines and outlines words should not cross.

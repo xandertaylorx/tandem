@@ -125,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: settings, journal: journal, tab: tab)))
             w.title = "Tandem Settings"
             w.styleMask = [.titled, .closable]
+            w.titlebarAppearsTransparent = true
+            w.backgroundColor = NSColor(Look.surface)
             w.isReleasedWhenClosed = false
             w.center()
             settingsWindow = w

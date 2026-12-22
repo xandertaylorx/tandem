@@ -32,9 +32,20 @@ enum ChatTest {
     > A slack dough is not a failed dough.
     """
 
-    static func shots(_ dir: String, _ settings: Settings) async {
+    /// Something to read, a little different each time.
+    static func long(_ i: Int) -> String { "Answer \(i). " + sample + "\n\n" + String(repeating: "It goes on for a while, with **some** weight and `a word` of code. ", count: 4) }
+
+    private static let drawings: [(String, String, String)] = [
+        ("pie", "Make a pie chart of my month: rent £900, food £300, travel £120, fun £85.", "Rent takes well over half of it.\n\n```draw\nboard My month\npie Rent £900 | Food £300 | Travel £120 | Fun £85\n```\n\nIf you want to save, **food** is the easiest place to start: £10 less a week is about £520 a year."),
+        ("cycle", "Draw the water cycle and explain it simply.", "```draw\nboard The water cycle\ncycle Sea | Vapour | Clouds | Rain | Rivers\n```\n\nThe sun warms the sea and some of it rises as vapour. High up it cools into clouds, falls as rain, and runs back down rivers to the sea."),
+        ("lines", "Compare the populations of the UK, France and Italy since 1980.", "The UK caught up with France, while Italy has been shrinking since about 2015. These are from memory, in millions, so check them before you rely on them.\n\n```draw\nboard Population in millions\nlines 1980, 1990, 2000, 2010, 2020 | UK 56, 57, 59, 63, 67 | France 55, 58, 61, 65, 68 | Italy 56, 57, 57, 60, 59\n```"),
+        ("mind", "Make a mind map for a weekend in Lisbon.", "```draw\nboard Weekend in Lisbon\nmind Lisbon | See: Belém, Alfama | Eat: Custard tarts, Sardines | Do: Tram 28, Fado night | Pack: Good shoes, Sun cream\n```\n\nStart in Alfama early, before it gets busy."),
+        ("fox", "Draw me a fox.", "```draw\nsketch Fox\ncolor orange\narea 30,180 40,20 170,100\narea 370,180 360,20 230,100\noval 20,70,360,320\ncolor white\noval 100,220,200,150\ncolor black\noval 108,170,34,42\noval 258,170,34,42\noval 172,240,56,36\nline 200,276 200,298 182,312 160,308\nline 200,298 218,312 240,308\n```\n\nThere you go."),
+    ]
+
+    static func shots(_ dir: String, _ settings: Settings, only: String? = nil) async {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where only == nil || only == look {
             NSApp.appearance = NSAppearance(named: name)
             let m = model(settings), c = ChatWindow(model: m, openSettings: {}), w = c.make()
             w.appearance = NSAppearance(named: name)
@@ -75,6 +86,34 @@ enum ChatTest {
                 try? await Task.sleep(for: .milliseconds(500))
                 print(look, "stays where you scrolled:", scroll.contentView.bounds.minY == 100)
             }
+            w.setContentSize(NSSize(width: 1240, height: 860))
+            for (file, q, a) in drawings {
+                var c = Chat(); c.title = q; c.messages = [.init(role: .user, text: q), .init(role: .assistant, text: a, model: "Haiku")]
+                m.preview([c] + others, c.id)
+                try? await Task.sleep(for: .milliseconds(500)); save("draw-\(file)")
+            }
+            let budget = drawings[0]
+            var story = Chat(); story.title = "My monthly budget"
+            story.messages = [.init(role: .user, text: budget.1), .init(role: .assistant, text: budget.2, model: "Haiku"), .init(role: .user, text: "Now make it bars"),
+                              .init(role: .assistant, text: "```draw\nboard My month\nbars Rent £900 | Food £300 | Travel £120 | Fun £85\n```", model: "Haiku")]
+            w.setContentSize(NSSize(width: 1240, height: 1000))
+            m.preview([story] + others, story.id)
+            try? await Task.sleep(for: .milliseconds(600)); save("draw-story")
+            m.preview([story] + others, nil)
+            try? await Task.sleep(for: .milliseconds(2200)); save("welcome-big")
+            var month = Chat(); month.title = budget.1; month.messages = [.init(role: .user, text: budget.1)]
+            let now = LiveReply()
+            m.preview([month] + others, month.id, live: now)
+            // Different from the one above, so it has not been drawn before.
+            let words = budget.2.replacingOccurrences(of: "£85", with: "£90")
+            now.preview(String(words.prefix(words.count / 2)))
+            try? await Task.sleep(for: .milliseconds(700)); save("drawing-0")
+            now.preview(words)
+            for i in 1...6 { try? await Task.sleep(for: .milliseconds(110)); save("drawing-\(i)") }
+            month.messages.append(.init(role: .assistant, text: words, model: "Haiku"))
+            m.preview([month] + others, month.id)
+            m.draft = "Now make it bars"
+            for i in 1...4 { try? await Task.sleep(for: .milliseconds(70)); save("send-\(i)") }
             w.orderOut(nil)
             await working(dir, look, name, settings)
         }
@@ -196,6 +235,44 @@ enum ChatTest {
         }
         _ = try await Spawn.shell("git init -q -b main . && printf '.env\\n' > .gitignore && git add . && git -c user.name=Sample -c user.email=sample@example.com commit -qm 'Start'", in: f.path)
         return f.path
+    }
+
+    /// Asks for drawings, all at once, and checks that each one can be drawn. The second word is what it should be made with.
+    static func draws(_ settings: Settings) async -> Bool {
+        let asks: [(String, [String])] = [
+            ("Make a pie chart of my month: rent £900, food £300, travel £120, fun £85.", ["pie"]), ("Show how UK inflation changed from 2015 to 2024 as a chart.", ["chart", "lines", "bars"]),
+            ("Explain how a bill becomes law in the UK, with a diagram.", ["flow", "cycle", "tree", "timeline"]), ("Mind map for a birthday party", ["mind"]),
+            ("Draw me a cat", ["sketch"]), ("Compare renting and buying a home, visually", ["versus", "table", "venn", "groups", "lines", "bars"]),
+            ("Timeline of space exploration", ["timeline"]), ("What is 17 times 6?", []), ("Write a Swift function that reverses a string.", []),
+        ]
+        func blocks(_ t: String) -> [String] { Markdown.parse(t).compactMap { if case .code(let l, let c) = $0, Drawn.draws(l) { return c } else { return nil } } }
+        @MainActor func say(_ m: ChatModel, _ t: String) async -> String {
+            m.draft = t; m.send()
+            let end = Date().addingTimeInterval(50)
+            while m.reply != nil, Date() < end { try? await Task.sleep(for: .milliseconds(40)) }
+            return m.chat?.messages.last?.text ?? ""
+        }
+        func good(_ t: String, _ kinds: [String]) -> Bool {
+            let b = blocks(t)
+            if kinds.isEmpty { return b.isEmpty && !t.isEmpty }
+            return !b.isEmpty && b.allSatisfy { Drawn.make($0, dark: false, born: .distantPast) != nil } && b.contains { c in kinds.contains { k in c.split(separator: "\n").contains { $0.hasPrefix(k + " ") } } }
+        }
+        let results = await withTaskGroup(of: (Int, String, Bool).self) { group in
+            for (i, a) in asks.enumerated() {
+                group.addTask { @MainActor in
+                    let m = model(settings); m.new()
+                    var t = await say(m, a.0), ok = good(t, a.1)
+                    if i == 0 { let next = await say(m, "Now make it bars"); ok = ok && good(next, ["bars"]); t += "\n--- as bars ---\n" + next }
+                    m.rest()
+                    return (i, t, ok)
+                }
+            }
+            var out: [(Int, String, Bool)] = []
+            for await r in group { out.append(r) }
+            return out.sorted { $0.0 < $1.0 }
+        }
+        for (i, t, ok) in results { print("\(ok ? "ok  " : "FAIL") \(asks[i].0)\n\(t)\n") }
+        return results.allSatisfy { $0.2 }
     }
 
     /// Real work on a made-up project, with every question answered here.

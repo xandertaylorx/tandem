@@ -609,9 +609,10 @@ struct PillButton: ButtonStyle {
 struct RoundButton: ButtonStyle {
     let solid: Bool
     var bare = false
+    @State private var over = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(solid ? Look.surface : bare ? Look.quiet : Look.text)
-            .frame(width: 28, height: 28).background(solid ? Look.accent : bare ? .clear : Look.wash, in: Circle())
-            .opacity(configuration.isPressed ? 0.7 : 1).contentShape(Circle())
+        configuration.label.foregroundStyle(solid ? Look.surface : bare && !over ? Look.quiet : Look.text)
+            .frame(width: 28, height: 28).background(solid ? Look.accent : bare && !over ? .clear : Look.wash, in: Circle())
+            .scaleEffect(configuration.isPressed ? 0.92 : 1).opacity(configuration.isPressed ? 0.7 : 1).contentShape(Circle()).onHover { over = $0 }
     }
 }

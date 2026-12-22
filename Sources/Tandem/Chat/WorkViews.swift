@@ -44,6 +44,8 @@ extension Step {
 struct StepRow: View {
     let step: Step
     var ask: LiveReply.Ask?
+    /// Another step comes after it, so a thread of ink runs on to the next.
+    var joined = false
     var decide: (Bool, Bool) -> Void = { _, _ in }
     @State private var open: Bool?
     private var hasMore: Bool { step.diff?.isEmpty == false || step.output?.isEmpty == false }
@@ -54,11 +56,14 @@ struct StepRow: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { if hasMore { withAnimation(.spring(duration: 0.3, bounce: 0.1)) { open = !opened } } } label: { line }
                 .buttonStyle(.plain).accessibilityHint(hasMore ? "Shows more" : "")
-            if opened, hasMore { more }
+            if opened, hasMore { more.padding(.leading, ask == nil ? 26 : 0) }
             if let ask { question(ask) }
         }
         .padding(ask == nil ? 0 : 14)
         .background { if ask != nil { Swell(color: Look.raised) } }
+        .background(alignment: .topLeading) {
+            if joined, ask == nil { Capsule().fill(Look.quiet.opacity(0.35)).frame(width: 2).padding(.top, 19).padding(.bottom, -9).offset(x: 8) }
+        }
     }
 
     private var line: some View {
@@ -117,17 +122,19 @@ struct Boxed: ViewModifier {
 /// A question fills out from a single drop.
 struct Swell: View {
     let color: Color
-    @State private var born = Date()
+    var born: Date?
+    var corner: CGFloat = 18
+    @State private var seen = Date()
     @Environment(\.accessibilityReduceMotion) private var still
     private static let life = 0.8
     var body: some View {
         GeometryReader { g in
-            Clock(born: born, life: Self.life, animate: !still) { t in
+            Clock(born: born ?? seen, life: Self.life, animate: !still) { t in
                 let k = CGFloat(Wet.spring(t * 1.15)), m: CGFloat = 40, w = g.size.width, h = g.size.height
                 if t >= Self.life || still {
-                    RoundedRectangle(cornerRadius: 18, style: .circular).fill(color).overlay(RoundedRectangle(cornerRadius: 18, style: .circular).strokeBorder(Look.line))
+                    RoundedRectangle(cornerRadius: corner, style: .circular).fill(color).overlay(RoundedRectangle(cornerRadius: corner, style: .circular).strokeBorder(Look.line))
                 } else {
-                    Liquid(parts: [.box(CGRect(x: m, y: m, width: max(36, w * k), height: max(36, h * min(1.04, k * 1.1))), 18),
+                    Liquid(parts: [.box(CGRect(x: m, y: m, width: max(36, w * k), height: max(36, h * min(1.04, k * 1.1))), corner),
                                    .drop(CGPoint(x: m + 18 + w * k * 0.5, y: m + h * k), 14 * (1 - CGFloat(Wet.ramp(t, 0.2, 0.6))))],
                            color: color, softness: 7 * (1 - Wet.ramp(t, 0.35, 0.75)) + 0.3)
                         .frame(width: w + m * 2, height: h + m * 2).offset(x: -m, y: -m)
@@ -139,7 +146,10 @@ struct Swell: View {
 }
 
 struct DiffBox: View {
-    let lines: [String]
+    let all: [String]
+    init(lines: [String]) { all = lines }
+    /// An empty line at the end says nothing.
+    private var lines: [String] { all.last.map { $0.trimmingCharacters(in: .whitespaces).isEmpty } == true ? Array(all.dropLast()) : all }
     @State private var width: CGFloat = 0
     var body: some View {
         ScrollView(.horizontal) {
@@ -151,7 +161,7 @@ struct DiffBox: View {
                         Text(mark == "@" ? " " : String(l.dropFirst()).replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(Look.text)
                     }
                     .fixedSize().padding(.horizontal, 12).frame(minHeight: 19).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(mark == "+" ? Look.addedWash : mark == "-" ? Look.removedWash : .clear)
+                    .background { Rectangle().fill(mark == "+" ? Look.addedWash : mark == "-" ? Look.removedWash : .clear) }
                 }
             }
             .font(.system(size: 12, design: .monospaced)).textSelection(.enabled).padding(.vertical, 8).frame(minWidth: width, alignment: .leading)
@@ -183,6 +193,8 @@ final class Side: ObservableObject {
 struct SideView: View {
     @ObservedObject var side: Side
     @ObservedObject var model: ChatModel
+    @Namespace private var drop
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         VStack(spacing: 0) {
@@ -205,9 +217,9 @@ struct SideView: View {
 
     private func tab(_ name: String, _ t: Side.Tab) -> some View {
         let on = side.tab == t || (t == .terminal && model.folder == nil)
-        return Button { side.tab = t } label: {
+        return Button { withAnimation(still ? nil : .spring(duration: 0.38, bounce: 0.25)) { side.tab = t } } label: {
             Text(name).font(.system(size: 13, weight: on ? .medium : .regular)).foregroundStyle(on ? Look.text : Look.quiet)
-                .padding(.horizontal, 12).frame(height: 28).background(on ? Look.said : .clear, in: Capsule()).contentShape(Capsule())
+                .padding(.horizontal, 12).frame(height: 28).background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "tab", in: drop) } }.contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

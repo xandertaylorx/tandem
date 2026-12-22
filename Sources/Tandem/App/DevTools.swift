@@ -431,9 +431,24 @@ enum DevTools {
                 }
             }
             exit(0)
+        case "--drawn":
+            // Every drawing in a file of replies, saved as pictures in a folder.
+            guard let source = value(1), let dir = value(2), let text = try? String(contentsOfFile: source, encoding: .utf8) else { return false }
+            let codes = Markdown.parse(text).compactMap { b -> String? in if case .code(let l, let c) = b, Drawn.draws(l) { return c } else { return nil } }
+            for (i, c) in codes.enumerated() {
+                guard let d = Drawn.make(c, dark: args.last == "dark", born: .distantPast) else { print("cannot draw", i); continue }
+                let r = ImageRenderer(content: DrawnView(drawn: d, animate: false).background(Color(d.paper)))
+                r.scale = 2
+                if let i2 = r.cgImage { try? NSBitmapImageRep(cgImage: i2).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(i).png")) }
+            }
+            exit(0)
+        case "--chat-draw":
+            Task { exit(await ChatTest.draws(app.settings) ? 0 : 1) }
+        case "--chat-smooth":
+            Task { await SmoothTest().chat(app.settings, only: value(1)); exit(0) }
         case "--chat-shots":
             guard let dir = value(1) else { return false }
-            Task { await ChatTest.shots(dir, app.settings); exit(0) }
+            Task { await ChatTest.shots(dir, app.settings, only: value(2)); exit(0) }
         case "--chat-test": Task { exit(await ChatTest.talk(app.settings) ? 0 : 1) }
         case "--chat-work": Task { exit(await ChatTest.work(app.settings) ? 0 : 1) }
         case "--chat-keys": Task { exit(await ChatTest.keys(app.settings) ? 0 : 1) }

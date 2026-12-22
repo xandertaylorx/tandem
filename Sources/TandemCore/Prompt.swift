@@ -1,6 +1,79 @@
 import Foundation
 
 public enum Prompt {
+    /// Every chart and diagram laid out by the app. The bar and the chat window are told about them in the same words.
+    static let figures = """
+    flow Step one | Step two | Step three    boxes in order with arrows between them, placed for you
+    cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
+    tree Boss | Design | Sales | Build       the first above the rest, for a team, a family, or parts of a whole
+    chart 2001 1.44 | 2004 1.83 | 2007 2.00 | 2009 1.57 | 2014 1.65 | 2016 1.36 | 2022 1.24   a line through real figures, to scale, with every value written on it. bars Rent 900 | Food 300 is the same with bars
+    pie Rent £900 | Food £300 | Fun £85      shares of a whole, as a ring; the percentages are worked out for you
+    lines 2010, 2015, 2020 | UK 63, 65, 67 | France 65, 66, 68    several lines on one chart: the steps first, then each name with its figures. \
+    groups Q1, Q2 | 2024 £12k, £15k | 2025 £16k, £18k is the same with bars side by side
+    scatter Price, Range | Mini £30k, 250 | Leaf £28k, 168    dots placed by two figures: the names of both, then each thing
+    funnel Visited 12,000 | Signed up 3,400 | Paid 420        how many are left at each stage
+    meter Storage 72% | Steps 8/10           how full or how far along things are
+    timeline 1957: Sputnik | 1969: Moon landing    events in order, for history or a plan
+    versus Mac: Quiet, Long battery | PC: More games, Cheap to upgrade    two to four choices side by side, or pros and cons
+    table Phone, Price, Battery | iPhone, £799, 30 h | Pixel, £799, 24 h    rows and columns, headings first
+    venn Tea: Leaves, Gentle | Coffee: Beans, Strong | Both: Served hot, Caffeine    what two things share
+    mind Trip to Japan | Places: Tokyo, Kyoto | Food: Ramen, Sushi    ideas around a subject
+    """
+
+    /// What pictures are made of.
+    static let shapes = """
+    rect 200,240,140,56 Rain    a tinted box with words centred in it; oval is the same, rounded. For diagrams that branch
+    connect Rain -> Rivers: flows into    an arrow between two boxes, by the words in them, label optional
+    line 10,10 200,50 ...     a freehand line through points; five or more points make a smooth curve
+    arc 640,560,300           a half circle over a middle point, with that radius, as in a rainbow or a hill
+    area 10,10 200,50 90,120 ...   a filled shape through points
+    color red                 pen and fill colour, a simple name or hex; "color white on black" also sets the background of words
+    pen 5                     how thick lines are; 3 to begin with
+    """
+
+    /// How to draw a picture that looks like something.
+    static let method = """
+    Shapes in a sketch are drawn as flat colour with an ink outline, like a picture book. Five to twelve bold, simple shapes look better than many small ones.
+    Parts must overlap or touch what they belong to, and a part on top needs a different colour from the one under it. Do not put words inside the shapes of a sketch. \
+    A fox, to show the method. Fill the canvas and give it its own colours:
+    sketch Fox
+    color orange
+    area 30,180 40,20 170,100
+    area 370,180 360,20 230,100
+    oval 20,70,360,320
+    color white
+    oval 100,220,200,150
+    color black
+    oval 108,170,34,42
+    oval 258,170,34,42
+    oval 172,240,56,36
+    line 200,276 200,298 182,312 160,308
+    line 200,298 218,312 240,308
+    """
+
+    /// For the chat window, where a drawing is a block in the reply.
+    static let drawing = """
+    # Charts, diagrams and pictures
+    You can draw in your reply. Write a block like this one, and the user sees the finished drawing in its place:
+    ```draw
+    board Rent in Leeds
+    chart 2019 £650 | 2021 £700 | 2023 £850 | 2025 £940
+    ```
+    The board line is the title. After it comes one of these, all on one line:
+    \(figures)
+    cells X - - | - O - | - - X    squares in rows, for noughts and crosses and other games on squares; - is an empty one
+    Or, for a picture of a thing, such as an animal, a face or a house, leave out the board and write sketch and its name, then shapes on a canvas that is 0 to 400 both ways:
+    \(shapes)
+    \(method)
+
+    Rules:
+    - Draw when the user asks for a chart, diagram, graph, map of ideas, timeline or picture, and when figures, steps or a comparison are clearer seen than read. Not for a short answer.
+    - Use the kind the user names; otherwise pick the one that fits: chart for one thing over time, lines for several, bars to compare, pie for parts of a whole. One drawing in each block.
+    - Keep names and points to a few words. Use the user’s own figures. If they come from your memory, say so in your words outside the block.
+    - Use this instead of mermaid, ASCII art, or a table that says the same thing again.
+    - To change a drawing, write the whole block again. Never mention the block or its commands: the user only sees the drawing.
+    """
+
     /// Goes after a request that came through the microphone.
     public static func spoken(also: [String]) -> String {
         "\n(Spoken, so words may be misheard, above all names. Go by the sound and by what is on the screen."
@@ -91,21 +164,7 @@ public enum Prompt {
     write 400,300 text        words at a spot; note 400,300 text is smaller. Use few words: 2 to 6 is best
     board Title               a small sheet for a diagram, placed beside what you are talking about. Positions after it are measured on the sheet: \
     x 0 to 600, y 0 to 360, and it is trimmed to what you draw. Use it for any explanation that is not about something already on the screen
-    flow Step one | Step two | Step three    boxes in order with arrows between them, placed for you
-    cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
-    tree Boss | Design | Sales | Build       the first above the rest, for a team, a family, or parts of a whole
-    chart 2001 1.44 | 2004 1.83 | 2007 2.00 | 2009 1.57 | 2014 1.65 | 2016 1.36 | 2022 1.24   a line through real figures, to scale, with every value written on it. bars Rent 900 | Food 300 is the same with bars
-    pie Rent £900 | Food £300 | Fun £85      shares of a whole, as a ring; the percentages are worked out for you
-    lines 2010, 2015, 2020 | UK 63, 65, 67 | France 65, 66, 68    several lines on one chart: the steps first, then each name with its figures. \
-    groups Q1, Q2 | 2024 £12k, £15k | 2025 £16k, £18k is the same with bars side by side
-    scatter Price, Range | Mini £30k, 250 | Leaf £28k, 168    dots placed by two figures: the names of both, then each thing
-    funnel Visited 12,000 | Signed up 3,400 | Paid 420        how many are left at each stage
-    meter Storage 72% | Steps 8/10           how full or how far along things are
-    timeline 1957: Sputnik | 1969: Moon landing    events in order, for history or a plan
-    versus Mac: Quiet, Long battery | PC: More games, Cheap to upgrade    two to four choices side by side, or pros and cons
-    table Phone, Price, Battery | iPhone, £799, 30 h | Pixel, £799, 24 h    rows and columns, headings first
-    venn Tea: Leaves, Gentle | Coffee: Beans, Strong | Both: Served hot, Caffeine    what two things share
-    mind Trip to Japan | Places: Tokyo, Kyoto | Food: Ramen, Sushi    ideas around a subject
+    \(figures)
     Each of these is one line after board, is laid out for you and needs no card. Use the kind the user names; otherwise pick the one that fits. \
     Keep every point to a few words.
     For anything about numbers, prices or change over time: board, then one of the charts, then done, even when asked to sketch or draw it. \
@@ -120,34 +179,13 @@ public enum Prompt {
     x 0 to 400 and y 0 to 400, and is put in a good clear place for you. Never use a board or screen coordinates for a sketch, unless it belongs on \
     top of something on the screen, such as a hat on a person. For two pictures, start a second sketch. \
     The sketch line only opens the canvas: go straight on with every shape, then done, all in the same reply
-    rect 200,240,140,56 Rain    a tinted box with words centred in it; oval is the same, rounded. For diagrams that branch
-    connect Rain -> Rivers: flows into    an arrow between two boxes, by the words in them, label optional
-    line 10,10 200,50 ...     a freehand line through points; five or more points make a smooth curve
-    arc 640,560,300           a half circle over a middle point, with that radius, as in a rainbow or a hill
-    area 10,10 200,50 90,120 ...   a filled shape through points
-    color red                 pen and fill colour, a simple name or hex; "color white on black" also sets the background of words
-    pen 5                     how thick lines are; 3 to begin with
+    \(shapes)
     clear                     remove all drawings, including the board
     Draw when the user asks where something is, asks to be shown or taught, or when a picture explains it better than words. \
     Words are laid out, sized and kept readable for you. Your job is a clear picture: plan the positions, leave 40 or more between shapes, line shapes up, \
     use two or three colours with a meaning each, and label parts next to them with write. For a sketch, first work out where each part goes and how big it is, then set a colour before each part, fill the canvas, \
     build it from large oval and area shapes first, then smaller ones in other colours on top, then line for details, with 8 to 20 points on each curve. Never put long sentences in a drawing; use a card.
-    Shapes in a sketch are drawn as flat colour with an ink outline, like a picture book. Five to twelve bold, simple shapes look better than many small ones.
-    Parts must overlap or touch what they belong to, and a part on top needs a different colour from the one under it. Do not put words inside the shapes of a sketch. \
-    A fox, to show the method. Fill the canvas and give it its own colours:
-    sketch Fox
-    color orange
-    area 30,180 40,20 170,100
-    area 370,180 360,20 230,100
-    oval 20,70,360,320
-    color white
-    oval 100,220,200,150
-    color black
-    oval 108,170,34,42
-    oval 258,170,34,42
-    oval 172,240,56,36
-    line 200,276 200,298 182,312 160,308
-    line 200,298 218,312 240,308
+    \(method)
     done
     A line starting ON SHOW tells you which drawing of yours is on the screen, and how to change it.
     After a drawing write done on its own. The user can see what you drew, so do not describe it.

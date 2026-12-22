@@ -10,14 +10,33 @@ struct SettingsView: View {
     @State var tab = "model"
 
     var body: some View {
-        TabView(selection: $tab) {
-            ModelSettings(settings: settings).tabItem { Label("Model", systemImage: "cpu") }.tag("model")
-            BehaviorSettings(settings: settings).tabItem { Label("Behavior", systemImage: "cursorarrow.motionlines") }.tag("behavior")
-            MemorySettings(settings: settings).tabItem { Label("Memory", systemImage: "brain") }.tag("memory")
-            PermissionSettings(settings: settings).tabItem { Label("Permissions", systemImage: "lock.shield") }.tag("permissions")
-            FeedbackSettings(settings: settings, journal: journal).tabItem { Label("Feedback", systemImage: "text.bubble") }.tag("feedback")
+        VStack(spacing: 0) {
+            HStack(spacing: 2) { ForEach(Self.tabs, id: \.0) { pick($0.0, $0.1, $0.2) } }.padding(.top, 10).padding(.bottom, 4)
+            Group {
+                switch tab {
+                case "behavior": BehaviorSettings(settings: settings)
+                case "memory": MemorySettings(settings: settings)
+                case "permissions": PermissionSettings(settings: settings)
+                case "feedback": FeedbackSettings(settings: settings, journal: journal)
+                default: ModelSettings(settings: settings)
+                }
+            }
+            .scrollContentBackground(.hidden).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 500, height: 420).tint(Look.accent)
+        .frame(width: 540, height: 460).background(Look.surface).tint(Look.accent)
+    }
+
+    private static let tabs = [("model", "Model", "cpu"), ("behavior", "Behavior", "cursorarrow.motionlines"), ("memory", "Memory", "brain"),
+                               ("permissions", "Permissions", "lock.shield"), ("feedback", "Feedback", "text.bubble")]
+    @Namespace private var drop
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private func pick(_ id: String, _ name: String, _ icon: String) -> some View {
+        let on = tab == id
+        return Button { withAnimation(still ? nil : .spring(duration: 0.38, bounce: 0.25)) { tab = id } } label: {
+            Label(name, systemImage: icon).font(.system(size: 12.5, weight: on ? .medium : .regular)).foregroundStyle(on ? Look.text : Look.quiet)
+                .padding(.horizontal, 11).frame(height: 30).background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "tab", in: drop) } }.contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

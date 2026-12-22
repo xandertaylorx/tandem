@@ -60,4 +60,15 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(Aside.parse("chat mode"), .chat)
         XCTAssertNil(Aside.parse("open the chat with Sam"))
     }
+
+    /// One change to how charts are described reaches the bar and the chat.
+    func testTheBarAndTheChatDrawWithTheSameWords() {
+        let bar = Prompt.system(instructions: "", memory: [], guide: false), chat = Chat.system(instructions: "", memory: [])
+        for part in [Prompt.figures, Prompt.shapes, Prompt.method] { XCTAssertTrue(bar.contains(part)); XCTAssertTrue(chat.contains(part)) }
+        // Every example in them can be drawn.
+        for line in Prompt.figures.split(separator: "\n") {
+            let verb = String(line.prefix { $0 != " " })
+            if Figure.verbs.contains(verb) || ["flow", "cycle", "tree", "chart"].contains(verb) { XCTAssertNotNil(CommandParser.parse(line.components(separatedBy: "   ")[0]), String(line)) }
+        }
+    }
 }
