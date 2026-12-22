@@ -68,6 +68,15 @@ Ask for a chart, a diagram or a picture and it appears in the reply. The chat an
 
 ![A budget as a pie chart and then as bars, inside a chat](docs/media/chat-chart.jpg)
 
+**It can look things up.** The chat searches the web, opens pages when it needs more, and links to its sources.
+
+- With a Claude or ChatGPT subscription, or an Anthropic or OpenAI key, the search words go through that service. API searches can cost extra, and searching with an API key has not been tried live yet. Other models look in Wikipedia.
+- Pages are fetched straight from their sites by your Mac. Tandem asks before opening an address that did not come from you or a search, and never opens addresses on your own network.
+- Links to pages that never came back are removed from the answer. The facts can still be wrong, so check anything that matters.
+- Click **Web on** under the message box to switch it off.
+
+![An answer with links in the text and its sources underneath](docs/media/chat-web.jpg)
+
 ![Tandem's chat window asking before it changes a file, with a terminal beside it](docs/media/chat-terminal.jpg)
 
 Say "go to my paper shop project and fix the tests", or choose a folder under the message box. It is built to work with any model Tandem supports, because the model asks for each step in plain text and the app carries it out. So far it has mostly been tested with Claude Haiku 5.5.
@@ -75,10 +84,11 @@ Say "go to my paper shop project and fix the tests", or choose a folder under th
 - **Opening a folder** always asks. After that, its files are read without asking and sent to your model, except ones that look like they hold passwords or keys.
 - **Edits** show the exact lines and wait for you. You can let a chat edit without asking. **Undo** under a reply puts its files back, until you quit Tandem.
 - **Commands** wait for you too, apart from simple looks such as `ls` and `git status`. A command you approve runs with your account's full access, so it can reach outside the folder, and Undo does not cover it.
+- **Code** is coloured in replies and in changes, for more than 25 languages.
 - **⌘J** opens a terminal in the folder, with your own shell. The **Changes** tab beside it shows what differs from your last commit.
 - `AGENTS.md` or `CLAUDE.md` in the folder is read when it is opened.
 
-Chats are kept in `~/Library/Application Support/Tandem/Chats`, readable only by your account. The chat cannot yet take pictures or attachments, search the web or listen to your voice.
+Chats are kept in `~/Library/Application Support/Tandem/Chats`, readable only by your account. The chat cannot yet take pictures or attachments, or listen to your voice.
 
 ## Why it is quick
 

@@ -5,6 +5,8 @@ import TandemCore
 enum Wet {
     /// Arrives, goes a little too far once, and settles.
     static func spring(_ t: Double) -> Double { t <= 0 ? 0 : 1 - exp(-7 * t) * cos(10 * t) }
+    /// Arrives and stays. For things you read next to, where a wobble is in the way.
+    static func calm(_ t: Double) -> Double { t <= 0 ? 0 : 1 - exp(-9 * t) * cos(5.5 * t) }
     /// Slow, quick, slow: a pen moved by a steady hand.
     static func pen(_ x: Double) -> Double { let k = min(1, max(0, x)); return k * k * k * (k * (k * 6 - 15) + 10) }
     static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double { min(1, max(0, (t - a) / (b - a))) }

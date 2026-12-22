@@ -236,7 +236,7 @@ private struct Conversation: View {
                     }
                     if let live { Arriving(live: live, decide: { model.decide($0, always: $1) }).id(live.id) }
                 }
-                .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14).frame(maxWidth: 780).frame(maxWidth: .infinity)
+                .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 24).frame(maxWidth: 780).frame(maxWidth: .infinity)
                 .frame(minHeight: g.size.height, alignment: .top)
                 .background(Follow(sent: model.fresh, jumps: jumps, away: { a in DispatchQueue.main.async { away = a } }))
             }
@@ -265,7 +265,11 @@ private struct Said: View {
             } else { words.background(Look.said, in: RoundedRectangle(cornerRadius: 20, style: .circular)) }
         }
     }
-    private var words: some View {
+    @ViewBuilder private var words: some View {
+        // Code that was pasted in reads as code.
+        if message.text.contains("```") { Reply(text: message.text).equatable().padding(.horizontal, 16).padding(.vertical, 12) } else { plain }
+    }
+    private var plain: some View {
         Text(message.text).font(Look.words(16)).lineSpacing(4).foregroundStyle(Look.text).textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.vertical, 10)
     }
@@ -281,6 +285,7 @@ private struct Answer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let parts = message.parts { Parts(parts: parts) } else if !message.text.isEmpty { Reply(text: message.text).equatable() }
+            if message.parts?.contains(where: { $0.step?.links != nil }) == true, case let cited = Web.cited(in: message.text), !cited.isEmpty { Sources(links: cited).padding(.top, 2) }
             if let p = message.problem { Text(p).font(Look.words(15)).foregroundStyle(Look.problem).textSelection(.enabled) }
             if message.undone == true { Text("Changes undone").font(.system(size: 12)).foregroundStyle(Look.quiet) }
             if message.stopped == true { Text("Stopped").font(.system(size: 12)).foregroundStyle(Look.quiet) }
@@ -300,7 +305,7 @@ private struct Arriving: View {
     @ObservedObject var live: LiveReply
     let decide: (Bool, Bool) -> Void
     var body: some View {
-        let pieces = Deed.split(live.shown)
+        let pieces = Deed.withoutGuesses(Deed.split(live.shown))
         VStack(alignment: .leading, spacing: 10) {
             Parts(parts: live.parts, ask: live.ask, decide: decide, fresh: true, more: more(pieces.first))
             ForEach(Array(pieces.enumerated()), id: \.offset) { i, p in
@@ -335,6 +340,8 @@ private struct Arriving: View {
         case "search": return Step(.search(about, in: ""))
         case "list": return Step(.list(about))
         case "folder": return Step(.folder(about, new: false))
+        case "web": return Step(.web(about))
+        case "page": return Step(.page(about))
         default: return Step(.run(about))
         }
     }
@@ -406,6 +413,14 @@ private struct Composer: View {
                     }
                         .buttonStyle(QuietButton()).background(ScreenAnchor(holder: editsAnchor)).help("Whether to ask before changing files").accessibilityLabel(model.editsFreely ? "Edits freely" : "Asks first")
                 }
+                Button { settings.web.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe").font(.system(size: 11)).foregroundStyle(settings.web ? Look.accent : Look.quiet)
+                        if !short { Text(settings.web ? "Web on" : "Web off").fixedSize() }
+                    }
+                }
+                .buttonStyle(QuietButton()).help(settings.web ? "Can look things up with \(Web.engine(settings.provider)). Click to switch off." : "Does not look anything up. Click to switch on.")
+                .accessibilityLabel("Web search").accessibilityValue(settings.web ? "On" : "Off")
                 Button { pop(OptionsMenu.models(settings, openSettings: openSettings), anchor) } label: { Label(model.modelName, systemImage: "chevron.down").labelStyle(Trailing()).lineLimit(1).fixedSize() }
                     .buttonStyle(QuietButton()).background(ScreenAnchor(holder: anchor)).help("Which model answers").accessibilityLabel("Model: \(model.modelName)")
                 Spacer(minLength: 4)

@@ -29,12 +29,13 @@ struct Pour: View {
     }
 
     private func parts(_ w: CGFloat, _ h: CGFloat, _ m: CGFloat) -> [Liquid.Part] {
-        let k = CGFloat(Wet.spring(t * 1.15)), rise = CGFloat(Wet.out(t / 0.22)), gone = CGFloat(Wet.ramp(t, 0.16, 0.42))
+        let k = CGFloat(Wet.calm(t * 1.15)), rise = CGFloat(Wet.out(t / 0.24)), gone = CGFloat(Wet.ramp(t, 0.1, 0.32))
         // Grows from its lower right, where the box it came from is.
         let bw = max(24, w * k), bh = max(24, h * k)
         let box = CGRect(x: m + w - bw, y: m + h - bh + (1 - rise) * 44, width: bw, height: bh)
-        let from = CGPoint(x: m + w - 26, y: m + h + 52), to = CGPoint(x: m + w - 26, y: box.maxY - 12)
-        return [.box(box, 20), .neck(from, to, 10 * (1 - gone), 12 * (1 - gone * 0.6))]
+        // The neck lets go of the box below and is drawn up into the bubble, leaving nothing behind.
+        let to = CGPoint(x: m + w - 26, y: box.maxY - 14), from = CGPoint(x: to.x, y: m + h + 52 + (to.y - m - h - 52) * gone)
+        return [.box(box, 20), .neck(from, to, 8 * (1 - gone * 0.4), 11 * (1 - gone * 0.4))]
     }
 }
 
@@ -56,13 +57,10 @@ struct Simmer: View {
     }
 
     private func simmer(_ t: Double, _ c: CGFloat) -> [Liquid.Part] {
-        let R = radius * CGFloat(Wet.spring(t * 1.2))
-        // Two small drops leave and come back, never together.
-        let drops: [Liquid.Part] = (0..<2).map { i in
-            let a = t * 2.6 + Double(i) * 2.4, out = R * CGFloat(0.75 + 0.75 * (0.5 - 0.5 * cos(t * 3.1 + Double(i) * 2)))
-            return .drop(CGPoint(x: c + CGFloat(cos(a)) * out, y: c + CGFloat(sin(a)) * out), R * 0.42)
-        }
-        return VoiceBlob.parts(t, 0.25, R * 0.82, c) + drops
+        let R = radius * CGFloat(Wet.calm(t * 1.2))
+        // Two round drops that circle, touch and part.
+        let a = t * 2.4, apart = R * CGFloat(0.84 + 0.2 * cos(t * 1.9)), dx = CGFloat(cos(a)) * apart, dy = CGFloat(sin(a)) * apart
+        return [.drop(CGPoint(x: c + dx, y: c + dy), R * 0.72), .drop(CGPoint(x: c - dx, y: c - dy), R * 0.5)]
     }
 
     private func burst(_ t: Double, _ c: CGFloat) -> [Liquid.Part] {
@@ -96,7 +94,7 @@ struct Welcome: View {
 
     private var mark: some View {
         Clock(born: born, life: 1.6, animate: !still) { t in
-            let k = Wet.spring(t * 1.1), join = CGFloat(Wet.out(t / 0.5)), c: CGFloat = 70, R: CGFloat = 34
+            let k = Wet.calm(t * 1.1), join = CGFloat(Wet.out(t / 0.5)), c: CGFloat = 70, R: CGFloat = 34
             VStack(spacing: 18) {
                 ZStack {
                     Liquid(parts: [.drop(CGPoint(x: c, y: c), R * CGFloat(k)),
@@ -148,7 +146,7 @@ struct Reply: View, Equatable {
             s[run.range].font = .system(size: 14, design: .monospaced)
             s[run.range].backgroundColor = Look.wash
         }
-        for run in s.runs where run.link != nil { s[run.range].foregroundColor = Look.accent; s[run.range].underlineStyle = .single }
+        for run in s.runs where run.link != nil { s[run.range].foregroundColor = Look.link; s[run.range].underlineStyle = .single }
         if fading {
             var end = s.endIndex
             for i in 0..<14 where end > s.startIndex {
@@ -183,7 +181,7 @@ private struct Piece: View, Equatable {
             words(t, last).font(Look.words(16)).lineSpacing(5).foregroundStyle(Look.quiet).padding(.leading, 14)
                 .overlay(alignment: .leading) { Capsule().fill(Look.accent).frame(width: 3) }
         case .code(let language, let t) where Drawn.draws(language): DrawingCard(source: t, ready: !open, fresh: fresh).equatable()
-        case .code(let language, let t): CodeBox(language: language, code: t)
+        case .code(let language, let t): CodeBox(language: language, code: t, arriving: open)
         case .table(let rows): TableBox(rows: rows)
         case .rule: Rectangle().fill(Look.line).frame(height: 1).padding(.vertical, 4)
         }
@@ -221,15 +219,24 @@ struct QuietButton: ButtonStyle {
 struct CodeBox: View {
     let language: String
     let code: String
+    /// Still being written: only the lines that change are drawn again.
+    var arriving = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language.isEmpty ? "code" : language).font(.system(size: 12)).foregroundStyle(Look.quiet)
+                Text(Syntax.name(language)).font(.system(size: 12)).foregroundStyle(Look.quiet)
                 Spacer()
                 CopyButton(text: code)
             }.padding(.leading, 14).padding(.trailing, 6).padding(.top, 6)
             ScrollView(.horizontal) {
-                Text(code).font(.system(size: 13, design: .monospaced)).lineSpacing(4).fixedSize().padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
+                Group {
+                    if arriving {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(CodeText.blocks(code, language).enumerated()), id: \.offset) { _, b in CodeBlock(runs: b).equatable() }
+                        }
+                    } else { Text(CodeText.styled(code, language)) }
+                }
+                .font(.system(size: 13, design: .monospaced)).lineSpacing(4).fixedSize().padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
             }.scrollIndicators(.automatic)
         }
         .background(Look.side, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

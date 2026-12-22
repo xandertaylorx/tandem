@@ -75,19 +75,19 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
         }.joined(separator: "\n") + after
     }
 
-    public static func system(instructions: String, memory: [String], now: Date = Date()) -> String {
+    public static func system(instructions: String, memory: [String], web: String? = nil, now: Date = Date()) -> String {
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "EEEE d MMMM yyyy"
         var out = """
         You are the chat in Tandem, a Mac app. Talk like a clever friend: warm, direct, and as short as the question allows.
         Write in Markdown when it helps: lists, tables, and fenced code with its language. No headings on short answers.
-        You cannot see the screen, browse the web or use other apps from here, so never say you did. \
+        You cannot see the screen\(web == nil ? ", browse the web" : "") or use other apps from here, so never say you did. \
         For that, tell the user to ask Tandem’s bar at the top of the screen.
         Today is \(day.string(from: now)).
 
         \(Prompt.drawing)
-
+        \(web.map { "\n" + $0 + "\n" } ?? "")
         \(Deed.guide)
         """
         let own = instructions.trimmingCharacters(in: .whitespacesAndNewlines)

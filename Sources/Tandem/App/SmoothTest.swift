@@ -83,6 +83,8 @@ final class SmoothTest: NSObject {
             ("long reply", 6, { let r = LiveReply(); $0.preview([short], short.id, live: r)
                 Task { for i in 0..<60 { r.add(String(ChatTest.long(i).prefix(140)) + "\n\n"); try? await Task.sleep(for: .milliseconds(80)) } } }),
             ("drawing", 2.6, { let r = LiveReply(); $0.preview([short], short.id, live: r); r.add("Here.\n\n```draw\nboard Pounds\nchart 2015 1.53 | 2016 1.36 | 2017 1.29 | 2018 1.33 | 2019 1.28 | 2020 1.28 | 2021 1.38 | 2022 1.24\n```\n") }),
+            ("long code", 5, { let r = LiveReply(); $0.preview([short], short.id, live: r)
+                Task { r.add("Here.\n\n```swift\n"); for i in 0..<50 { r.add("/// Step \(i)\nfunc step\(i)(_ x: Int) -> String {\n    let y = x * \(i) // more\n    return \"Step \\(y)\"\n}\n"); try? await Task.sleep(for: .milliseconds(80)) } } }),
             ("open long", 1.6, { $0.preview([long, short], long.id) }),
         ]
         for i in 0..<3 {

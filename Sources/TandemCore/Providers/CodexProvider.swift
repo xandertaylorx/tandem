@@ -8,6 +8,8 @@ public actor CodexProvider: ModelProvider {
     private let model: String
     private let fast: Bool
     private let effort: String
+    /// Only searches the web, and answers with what was found, as JSON.
+    private let web: Bool
     private var system = ""
     private var quick: String?
     private var process: LineProcess?
@@ -22,7 +24,7 @@ public actor CodexProvider: ModelProvider {
     private var sent = 0
     private var forgotten = false
 
-    public init(model: String, fast: Bool, effort: String = "low") { self.model = model; self.fast = fast; self.effort = effort }
+    public init(model: String, fast: Bool, effort: String = "low", web: Bool = false) { self.model = model; self.fast = fast; self.effort = effort; self.web = web }
 
     public func begin(system: String) async throws {
         if threadID != nil, sent == 0, system == self.system, process?.isRunning == true { return }
@@ -36,7 +38,7 @@ public actor CodexProvider: ModelProvider {
         guard let path = ToolLocator.codex() else {
             throw ProviderError("Codex was not found. Install the ChatGPT app or the Codex CLI and sign in.")
         }
-        let p = try LineProcess(path: path, arguments: ["app-server"] + Self.unused.flatMap { ["-c", "features.\($0)=false"] },
+        let p = try LineProcess(path: path, arguments: ["app-server"] + Self.unused.filter { !web || $0 != "code_mode_host" }.flatMap { ["-c", "features.\($0)=false"] },
                                 environment: ToolLocator.environment(removing: ["OPENAI_", "CODEX_"]))
         process = p
         reader = Task { [weak self] in
@@ -56,7 +58,7 @@ public actor CodexProvider: ModelProvider {
     ]
 
     private func startThread() async throws {
-        var config: [String: Any] = ["web_search": "disabled"]
+        var config: [String: Any] = ["web_search": web ? "live" : "disabled"]
         // Tool servers the user added to Codex are left out too.
         if let r = try? await request("config/read", ["includeLayers": false], limit: 2),
            let servers = (r["config"] as? [String: Any])?["mcp_servers"] as? [String: Any] {
@@ -163,7 +165,14 @@ public actor CodexProvider: ModelProvider {
         switch method {
         case "turn/started":
             turnID = (params["turn"] as? [String: Any])?["id"] as? String
-        case "item/agentMessage/delta":
+        case "item/completed" where web:
+            // Codex runs its search through its code host, which has no other tool to use here.
+            guard let item = params["item"] as? [String: Any], item["type"] as? String == "webSearch", let r = item["results"] as? [[String: Any]], !r.isEmpty,
+                  let data = try? JSONSerialization.data(withJSONObject: r) else { return }
+            current?.yield(String(decoding: data, as: UTF8.self))
+            current?.finish()
+            current = nil
+        case "item/agentMessage/delta" where !web:
             if let text = params["delta"] as? String { current?.yield(text) }
         case "item/completed":
             // Separate messages in one turn do not end with a newline of their own.

@@ -24,8 +24,13 @@ extension Step {
         case .edit: return "pencil"
         case .write: return "square.and.pencil"
         case .run: return "terminal"
+        case .web: return "globe"
+        case .page: return "doc.richtext"
         }
     }
+    /// Said without the parts nobody reads.
+    var said: String { kind == .page && state != .asking ? Web.plain(about) : about.replacingOccurrences(of: "\n", with: " ") }
+    var isCode: Bool { kind != .web }
     var verb: String {
         let now = [.waiting, .asking, .running].contains(state)
         switch kind {
@@ -36,6 +41,8 @@ extension Step {
         case .edit: return state == .done ? "Edited" : state == .denied ? "Did not edit" : "Edit"
         case .write: return state == .done ? "Wrote" : state == .denied ? "Did not write" : "Write"
         case .run: return state == .running ? "Running" : state == .denied ? "Did not run" : now ? "Run" : "Ran"
+        case .web: return now ? "Searching the web for" : state == .done ? "Searched the web for" : "Tried to search for"
+        case .page: return state == .asking ? "Open" : now ? "Reading" : state == .denied ? "Did not open" : state == .done ? "Read" : "Could not read"
         }
     }
 }
@@ -48,16 +55,16 @@ struct StepRow: View {
     var joined = false
     var decide: (Bool, Bool) -> Void = { _, _ in }
     @State private var open: Bool?
-    private var hasMore: Bool { step.diff?.isEmpty == false || step.output?.isEmpty == false }
+    private var hasMore: Bool { step.diff?.isEmpty == false || step.output?.isEmpty == false || step.kind == .web && step.links?.isEmpty == false }
     /// Changes and trouble show themselves. The rest waits to be asked for.
-    private var opened: Bool { open ?? (ask != nil || step.state == .running || (step.diff?.count ?? 99) <= 16 || (step.state == .failed && step.kind == .run)) }
+    private var opened: Bool { open ?? (ask != nil || step.state == .running || (step.diff?.count ?? 99) <= 16 || (step.state == .failed && [.run, .web, .page].contains(step.kind))) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { if hasMore { withAnimation(.spring(duration: 0.3, bounce: 0.1)) { open = !opened } } } label: { line }
                 .buttonStyle(.plain).accessibilityHint(hasMore ? "Shows more" : "")
-            if opened, hasMore { more.padding(.leading, ask == nil ? 26 : 0) }
-            if let ask { question(ask) }
+            if opened, hasMore { more.padding(.leading, ask == nil ? 26 : 0).modifier(Surfacing(on: ask != nil)) }
+            if let ask { question(ask).modifier(Surfacing(on: true)) }
         }
         .padding(ask == nil ? 0 : 14)
         .background { if ask != nil { Swell(color: Look.raised) } }
@@ -75,7 +82,7 @@ struct StepRow: View {
                 }
             }.frame(width: 18, height: 18)
             Text(step.verb).font(.system(size: 13)).foregroundStyle(Look.quiet).fixedSize()
-            Text(step.about.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Look.text).lineLimit(1).truncationMode(.middle)
+            Text(step.said).font(step.isCode ? .system(size: 12.5, design: .monospaced) : .system(size: 13)).foregroundStyle(Look.text).lineLimit(1).truncationMode(.middle)
             if step.added > 0 { Text("+\(step.added)").foregroundStyle(Look.added).modifier(Small()) }
             if step.removed > 0 { Text("−\(step.removed)").foregroundStyle(Look.removed).modifier(Small()) }
             if hasMore { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.quiet).rotationEffect(.degrees(opened ? 90 : 0)) }
@@ -85,7 +92,7 @@ struct StepRow: View {
     private struct Small: ViewModifier { func body(content: Content) -> some View { content.font(.system(size: 12, design: .monospaced)).fixedSize() } }
 
     @ViewBuilder private var more: some View {
-        if let d = step.diff, !d.isEmpty { DiffBox(lines: d) } else if let o = step.output {
+        if let d = step.diff, !d.isEmpty { DiffBox(lines: d, language: Syntax.language(of: step.about)) } else if step.output == nil, let l = step.links { found(l) } else if let o = step.output {
             let lines = o.split(separator: "\n", omittingEmptySubsequences: false), shown = step.state == .running ? lines.suffix(8) : lines.prefix(200)
             ScrollView([.horizontal, .vertical]) {
                 Text(shown.joined(separator: "\n")).font(.system(size: 12, design: .monospaced)).lineSpacing(3).foregroundStyle(Look.text).textSelection(.enabled)
@@ -95,9 +102,14 @@ struct StepRow: View {
         }
     }
 
+    /// Pages a search came back with.
+    private func found(_ links: [Web.Link]) -> some View {
+        VStack(alignment: .leading, spacing: 1) { ForEach(links) { FoundRow(link: $0) } }.padding(5).frame(maxWidth: .infinity, alignment: .leading).modifier(Boxed())
+    }
+
     private func question(_ a: LiveReply.Ask) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if step.kind == .run, step.about.count > 60 || step.about.contains("\n") {
+            if step.kind == .run || step.kind == .page, step.about.count > 60 || step.about.contains("\n") {
                 // Nothing may be agreed to that cannot be read whole.
                 Text(step.about).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(Boxed())
@@ -109,6 +121,22 @@ struct StepRow: View {
                 if let always = a.always { Button(always) { decide(true, true) }.buttonStyle(QuietButton()).padding(.leading, 4) }
             }
         }.padding(.leading, 2)
+    }
+}
+
+private struct FoundRow: View {
+    let link: Web.Link
+    @State private var over = false
+    @Environment(\.openURL) private var open
+    var body: some View {
+        Button { if let u = URL(string: link.url), ["http", "https"].contains(u.scheme ?? "") { open(u) } } label: {
+            HStack(spacing: 10) {
+                Text(link.title).foregroundStyle(Look.text).lineLimit(1)
+                Spacer(minLength: 0)
+                if link.title != link.host { Text(link.host).foregroundStyle(Look.quiet).lineLimit(1).fixedSize() }
+            }
+            .font(.system(size: 12.5)).padding(.horizontal, 9).frame(height: 27).background(over ? Look.wash : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous)).contentShape(Rectangle())
+        }.buttonStyle(.plain).help(link.url).onHover { over = $0 }
     }
 }
 
@@ -130,7 +158,7 @@ struct Swell: View {
     var body: some View {
         GeometryReader { g in
             Clock(born: born ?? seen, life: Self.life, animate: !still) { t in
-                let k = CGFloat(Wet.spring(t * 1.15)), m: CGFloat = 40, w = g.size.width, h = g.size.height
+                let k = CGFloat(Wet.calm(t * 1.3)), m: CGFloat = 40, w = g.size.width, h = g.size.height
                 if t >= Self.life || still {
                     RoundedRectangle(cornerRadius: corner, style: .circular).fill(color).overlay(RoundedRectangle(cornerRadius: corner, style: .circular).strokeBorder(Look.line))
                 } else {
@@ -147,7 +175,8 @@ struct Swell: View {
 
 struct DiffBox: View {
     let all: [String]
-    init(lines: [String]) { all = lines }
+    let language: String
+    init(lines: [String], language: String = "") { all = lines; self.language = language }
     /// An empty line at the end says nothing.
     private var lines: [String] { all.last.map { $0.trimmingCharacters(in: .whitespaces).isEmpty } == true ? Array(all.dropLast()) : all }
     @State private var width: CGFloat = 0
@@ -158,7 +187,7 @@ struct DiffBox: View {
                     let mark = l.first ?? " "
                     HStack(spacing: 8) {
                         Text(mark == "@" ? "⋯" : mark == "-" ? "−" : String(mark)).foregroundStyle(mark == "+" ? Look.added : mark == "-" ? Look.removed : Look.quiet).frame(width: 10)
-                        Text(mark == "@" ? " " : String(l.dropFirst()).replacingOccurrences(of: "\t", with: "    ")).foregroundStyle(Look.text)
+                        Text(mark == "@" ? " " : CodeText.styled(String(l.dropFirst()).replacingOccurrences(of: "\t", with: "    "), language)).foregroundStyle(Look.text)
                     }
                     .fixedSize().padding(.horizontal, 12).frame(minHeight: 19).frame(maxWidth: .infinity, alignment: .leading)
                     .background { Rectangle().fill(mark == "+" ? Look.addedWash : mark == "-" ? Look.removedWash : .clear) }
@@ -255,7 +284,7 @@ private struct Changes: View {
                                         if c.removed > 0 { Text("−\(c.removed)").foregroundStyle(Look.removed) }
                                     }.font(.system(size: 12, design: .monospaced)).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
-                                if !closed.contains(c.path), c.lines != ["@"], !c.lines.isEmpty { DiffBox(lines: c.lines) }
+                                if !closed.contains(c.path), c.lines != ["@"], !c.lines.isEmpty { DiffBox(lines: c.lines, language: Syntax.language(of: c.path)) }
                             }
                         }
                     }.padding(.horizontal, 14).padding(.bottom, 14)

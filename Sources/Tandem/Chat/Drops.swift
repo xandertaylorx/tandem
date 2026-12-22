@@ -95,7 +95,7 @@ struct SendDrop: View {
             let k = CGFloat(1 - Wet.out(t / 0.25))
             return [.drop(CGPoint(x: c, y: c), 15 * k)]
         }
-        let k = CGFloat(Wet.spring(t * 1.2)), run = CGFloat(Wet.out(t / 0.34)), from = CGPoint(x: c - 30 * (1 - run), y: c + 3 * (1 - run))
+        let k = CGFloat(Wet.calm(t * 1.2)), run = CGFloat(Wet.out(t / 0.34)), from = CGPoint(x: c - 30 * (1 - run), y: c + 3 * (1 - run))
         return [.drop(CGPoint(x: c, y: c), 15 * k), .neck(from, CGPoint(x: c, y: c), 5 * (1 - run * 0.4), 7 * run)]
     }
 }
@@ -109,7 +109,7 @@ struct JumpDrop: View {
         Button(action: action) {
             ZStack {
                 Clock(born: born, life: 0.8, animate: !still) { t in
-                    let k = CGFloat(Wet.spring(t * 1.1)), run = CGFloat(Wet.out(t / 0.3)), gone = CGFloat(Wet.ramp(t, 0.14, 0.36)), c: CGFloat = 45
+                    let k = CGFloat(Wet.calm(t * 1.1)), run = CGFloat(Wet.out(t / 0.3)), gone = CGFloat(Wet.ramp(t, 0.14, 0.36)), c: CGFloat = 45
                     Liquid(parts: [.drop(CGPoint(x: c, y: c + 32 * (1 - run)), 16 * max(0.4, k)), .neck(CGPoint(x: c, y: c + 44), CGPoint(x: c, y: c + 32 * (1 - run)), 9 * (1 - gone), 8 * (1 - gone))],
                            color: Look.said, softness: 5 * (1 - Wet.ramp(t, 0.3, 0.7)) + 0.3)
                 }.frame(width: 90, height: 90)
@@ -162,7 +162,7 @@ struct IdeaDrop: View {
                     GeometryReader { g in
                         let w = g.size.width, h = g.size.height, m: CGFloat = 40
                         if t >= 0.9 { Capsule().fill(over ? Look.said : Look.pill) } else if t > 0 {
-                            let k = CGFloat(Wet.spring(t * 1.15)), fall = CGFloat(Wet.out(t / 0.26)), bw = max(h * 0.7, w * k)
+                            let k = CGFloat(Wet.calm(t * 1.15)), fall = CGFloat(Wet.out(t / 0.26)), bw = max(h * 0.7, w * k)
                             Liquid(parts: [.box(CGRect(x: m + (w - bw) / 2, y: m - 26 * (1 - fall), width: bw, height: h), h / 2)], color: Look.pill, softness: 5 * (1 - Wet.ramp(t, 0.35, 0.8)) + 0.3)
                                 .frame(width: w + m * 2, height: h + m * 2).offset(x: -m, y: -m)
                         }

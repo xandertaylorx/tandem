@@ -68,11 +68,20 @@ public enum Markdown {
 
     /// Closes emphasis that has only been opened so far, so no stray marks flash by.
     public static func tidy(_ text: String) -> String {
-        var t = text
+        var t = halfLink(text)
         while let l = t.last, "*`_".contains(l), t.dropLast().last.map({ $0 == " " || $0 == "\n" || "*`_".contains($0) }) ?? true { t.removeLast() }
         if t.filter({ $0 == "`" }).count % 2 == 1 { return t + "`" }
         if t.components(separatedBy: "**").count % 2 == 0 { t += t.hasSuffix("*") && !t.hasSuffix("**") ? "*" : "**" }
         return t
+    }
+
+    /// A link that is still being written shows only its words.
+    private static func halfLink(_ t: String) -> String {
+        guard let open = t.lastIndex(of: "["), !t[open...].contains("\n") else { return t }
+        let rest = t[t.index(after: open)...]
+        guard let close = rest.range(of: "]") else { return String(t[..<open]) + rest }
+        let after = rest[close.upperBound...]
+        return after.isEmpty || after.hasPrefix("(") && !after.contains(")") ? String(t[..<open]) + rest[..<close.lowerBound] : t
     }
 
     private static func heading(_ line: String) -> Block? {

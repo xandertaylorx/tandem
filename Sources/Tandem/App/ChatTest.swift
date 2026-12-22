@@ -43,6 +43,57 @@ enum ChatTest {
         ("fox", "Draw me a fox.", "```draw\nsketch Fox\ncolor orange\narea 30,180 40,20 170,100\narea 370,180 360,20 230,100\noval 20,70,360,320\ncolor white\noval 100,220,200,150\ncolor black\noval 108,170,34,42\noval 258,170,34,42\noval 172,240,56,36\nline 200,276 200,298 182,312 160,308\nline 200,298 218,312 240,308\n```\n\nThere you go."),
     ]
 
+    private static func codes() -> Chat {
+        var c = Chat(); c.title = "Debounce a search box"
+        c.messages = [.init(role: .user, text: "How do I wait until someone stops typing before I search? TypeScript, and the same in Python and SQL please."), .init(role: .assistant, text: """
+        Keep one timer, and start it again on every key press:
+
+        ```ts
+        // Runs `fn` once things have been quiet for a while.
+        export function debounce<T extends unknown[]>(fn: (...args: T) => void, wait = 250) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          return (...args: T) => {
+            clearTimeout(timer);
+            timer = setTimeout(() => fn(...args), wait);
+          };
+        }
+        ```
+
+        In Python, with `asyncio`:
+
+        ```python
+        class Debounce:
+            \"\"\"Waits for a pause before it calls back.\"\"\"
+            def __init__(self, wait: float = 0.25):
+                self.wait, self.task = wait, None
+
+            async def later(self, call, *args):
+                await asyncio.sleep(self.wait)
+                return call(*args)  # nobody typed again
+        ```
+
+        And the search itself:
+
+        ```sql
+        SELECT id, title FROM papers
+        WHERE title ILIKE '%' || $1 || '%' ORDER BY added DESC LIMIT 20;
+        ```
+        """, model: "Haiku")]
+        return c
+    }
+
+    private static func news(_ open: Bool) -> Chat {
+        var c = Chat(); c.title = "Whitby tides"
+        let words = "High water at Whitby is at about **4:10 pm** today, so the beach is widest around ten in the morning ([Tide Times](https://www.example.com/whitby)). It should stay dry, with a light wind from the west ([Harbour Office](https://harbour.example.org/today)).\n\nWrap up: it’s only 6 °C."
+        var s = Step(.web("tides at Whitby today")); s.state = .done
+        s.links = [.init(title: "Whitby tide times, today and this week", url: "https://www.example.com/whitby"), .init(title: "Harbour notices", url: "https://harbour.example.org/today"), .init(title: "Yorkshire coast weather", url: "https://weather.example.net/coast")]
+        var p = Step(.page("https://harbour.example.org/today")); p.state = .done; p.links = [.init(title: "Harbour notices", url: "https://harbour.example.org/today")]
+        if open { s.output = nil; s.state = .failed }
+        c.messages = [.init(role: .user, text: "When is high tide in Whitby today, and will it rain?"), .init(role: .assistant, text: words, model: "Haiku")]
+        c.messages[1].parts = [Chat.Part(step: s), Chat.Part(step: p), Chat.Part(text: words)]
+        return c
+    }
+
     static func shots(_ dir: String, _ settings: Settings, only: String? = nil) async {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where only == nil || only == look {
@@ -86,6 +137,18 @@ enum ChatTest {
                 try? await Task.sleep(for: .milliseconds(500))
                 print(look, "stays where you scrolled:", scroll.contentView.bounds.minY == 100)
             }
+            w.setContentSize(NSSize(width: 1240, height: 1000))
+            for (file, c) in [("code", codes()), ("web", news(false)), ("web-open", news(true))] {
+                w.setContentSize(NSSize(width: 1240, height: file == "code" ? 1000 : 640))
+                m.preview([c] + others, c.id)
+                try? await Task.sleep(for: .milliseconds(500)); save(file)
+            }
+            var asking = news(false)
+            asking.messages.removeLast()
+            let looking = LiveReply()
+            looking.parts = [Chat.Part(text: "I’ll check both.")] + ["tides at Whitby today", "Whitby harbour weather"].map { q in var s = Step(.web(q)); s.state = .running; return Chat.Part(step: s) }
+            m.preview([asking] + others, asking.id, live: looking)
+            try? await Task.sleep(for: .milliseconds(700)); save("web-looking")
             w.setContentSize(NSSize(width: 1240, height: 860))
             for (file, q, a) in drawings {
                 var c = Chat(); c.title = q; c.messages = [.init(role: .user, text: q), .init(role: .assistant, text: a, model: "Haiku")]
@@ -265,6 +328,34 @@ enum ChatTest {
                     if i == 0 { let next = await say(m, "Now make it bars"); ok = ok && good(next, ["bars"]); t += "\n--- as bars ---\n" + next }
                     m.rest()
                     return (i, t, ok)
+                }
+            }
+            var out: [(Int, String, Bool)] = []
+            for await r in group { out.append(r) }
+            return out.sorted { $0.0 < $1.0 }
+        }
+        for (i, t, ok) in results { print("\(ok ? "ok  " : "FAIL") \(asks[i].0)\n\(t)\n") }
+        return results.allSatisfy { $0.2 }
+    }
+
+    /// Asks things that need looking up and things that do not, all at once.
+    static func web(_ settings: Settings) async -> Bool {
+        let asks: [(String, Bool)] = [("What is the latest stable version of Swift, and when did it come out?", true), ("What's the weather like in Leeds today?", true), ("Who won the most recent Formula 1 world championship, and what is the biggest news in space this week?", true),
+                                      ("Summarise https://www.swift.org/about/ in two sentences.", true), ("What is 17 times 6?", false), ("Write me a two-line poem about rain.", false)]
+        let results = await withTaskGroup(of: (Int, String, Bool).self) { group in
+            for (i, a) in asks.enumerated() {
+                group.addTask { @MainActor in
+                    let m = model(settings); m.new(); m.draft = a.0; m.send()
+                    let began = Date()
+                    var asked = false
+                    while let r = m.reply, Date().timeIntervalSince(began) < 55 { if r.ask != nil { asked = true; m.decide(true) }; try? await Task.sleep(for: .milliseconds(30)) }
+                    let last = m.chat?.messages.last, steps = last?.parts?.compactMap(\.step) ?? [], cited = Web.cited(in: last?.text ?? "")
+                    let known = steps.flatMap { $0.links ?? [] }.map(\.url)
+                    let made = cited.filter { c in !known.contains { Web.same($0, c.url) } }.map(\.url)
+                    let good = last?.role == .assistant && last?.problem == nil && (a.1 ? steps.contains { $0.links != nil } && (!cited.isEmpty || steps.allSatisfy { $0.kind == .page }) && made.isEmpty : steps.isEmpty)
+                    let did = steps.map { "  · \($0.kind.rawValue) \($0.about) → \($0.state.rawValue) \($0.links?.count ?? 0) links \($0.output ?? "")" }.joined(separator: "\n")
+                    m.rest()
+                    return (i, String(format: "[%.1f s%@]\n", Date().timeIntervalSince(began), asked ? ", asked" : "") + did + "\n" + (last?.text ?? "") + (last?.problem ?? "") + (made.isEmpty ? "" : "\nMADE UP: \(made)"), good)
                 }
             }
             var out: [(Int, String, Bool)] = []

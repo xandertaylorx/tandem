@@ -47,6 +47,8 @@ final class Settings: ObservableObject {
     /// The panel shrinks to a small handle when it is not being used.
     /// What is heard is written beside the drop that is listening.
     @Published var showsWords: Bool { didSet { store.set(showsWords, forKey: "showsWords") } }
+    /// The chat may look things up on the web.
+    @Published var web: Bool { didSet { store.set(web, forKey: "web") } }
     @Published var tucks: Bool { didSet { store.set(tucks, forKey: "tucks") } }
     @Published var introduced: Bool { didSet { store.set(introduced, forKey: "introduced") } }
 
@@ -69,6 +71,7 @@ final class Settings: ObservableObject {
         corner = s.string(forKey: "corner") ?? "center"
         journal = s.object(forKey: "journal") as? Bool ?? true
         showsWords = s.object(forKey: "showsWords") as? Bool ?? true
+        web = s.object(forKey: "web") as? Bool ?? true
         tucks = s.object(forKey: "tucks") as? Bool ?? true
         introduced = s.bool(forKey: "introduced")
     }

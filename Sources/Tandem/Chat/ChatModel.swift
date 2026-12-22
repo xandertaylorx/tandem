@@ -26,6 +26,8 @@ final class LiveReply: ObservableObject {
     private var writing: Task<Void, Never>?
     private var decision: CheckedContinuation<Bool, Never>?
     var command: Task<Spawn.Result, Error>?
+    /// Searches and pages on their way.
+    var lookups: [UUID: () -> Void] = [:]
 
     func add(_ piece: String) {
         full += piece
@@ -74,7 +76,7 @@ final class LiveReply: ObservableObject {
 
     func decide(_ yes: Bool) { let d = decision; decision = nil; d?.resume(returning: yes) }
 
-    func stop() { stopped = true; command?.cancel(); decide(false) }
+    func stop() { stopped = true; command?.cancel(); lookups.values.forEach { $0() }; decide(false) }
 
     /// Development only, for pictures.
     func preview(_ text: String, ask a: Ask? = nil) { full = text; shown = text; ask = a }
@@ -233,7 +235,7 @@ final class ChatModel: ObservableObject {
     func decide(_ yes: Bool, always: Bool = false) {
         guard let id = selected, let r = live[id], let ask = r.ask else { return }
         if yes, always, let step = r.parts.first(where: { $0.step?.id == ask.step })?.step {
-            if step.kind == .run { allowed[id, default: []].insert(step.about) } else { change(id) { $0.editsFreely = true } }
+            if step.kind == .page { allowed[id, default: []].insert("site " + Web.host(step.about)) } else if step.kind == .run { allowed[id, default: []].insert(step.about) } else { change(id) { $0.editsFreely = true } }
         }
         r.decide(yes)
     }
@@ -259,7 +261,13 @@ final class ChatModel: ObservableObject {
             guard live[id] === r else { return }
             await r.settle(visible && selected == id && !r.stopped ? 1.2 : 0)
             guard live[id] === r else { return }
-            let words = Self.words(r.full)
+            var words = Self.words(r.full)
+            // Once something was looked up, only pages that came back or that the user named may be linked to.
+            if r.parts.contains(where: { $0.step?.links != nil }) {
+                let said = chats.first { $0.id == id }?.messages ?? []
+                let known = (r.parts + said.flatMap { $0.parts ?? [] }).flatMap { $0.step?.links ?? [] }.map(\.url) + said.filter { $0.role == .user }.flatMap { Web.addresses(in: $0.text) }
+                words = Web.withoutInvented(words, known: known)
+            }
             if !words.isEmpty { r.turn([Chat.Part(text: words)]) }
             for p in r.parts { if let s = p.step, [.waiting, .running, .asking].contains(s.state) { r.change(s.id) { $0.state = .failed; $0.output = "Stopped." } } }
             if r.parts.isEmpty, problem == nil, !r.stopped { problem = "The model sent back nothing." }
@@ -278,6 +286,17 @@ final class ChatModel: ObservableObject {
             touched += 1
             tidy()
         }
+    }
+
+    /// A reply with its guesses left out, as it is told again to a model that was not there.
+    private static func spoken(_ all: [Deed.Piece]) -> String {
+        all.compactMap { p in
+            switch p {
+            case .words(let t): return t
+            case .deed(let d): let s = Step(d); return "[\(s.kind.rawValue): \(s.about)]"
+            case .unfinished: return nil
+            }
+        }.joined(separator: "\n")
     }
 
     /// The words of a reply, without the actions in it.
@@ -311,7 +330,7 @@ final class ChatModel: ObservableObject {
             if r.stopped { await session.provider.cancel() }
             for try await piece in stream where !r.stopped { r.add(piece) }
             if r.stopped { return }
-            let reply = r.full, pieces = Deed.split(reply)
+            let pieces = Deed.withoutGuesses(Deed.split(r.full)), reply = pieces.count == Deed.split(r.full).count ? r.full : Self.spoken(pieces)
             var cut = false, deeds: [(Deed, UUID)] = [], parts: [Chat.Part] = []
             for p in pieces {
                 switch p {
@@ -325,8 +344,19 @@ final class ChatModel: ObservableObject {
             r.turn(parts)
             story.append("You: " + reply)
             var results: [String] = []
-            for (d, step) in deeds {
+            var at = 0
+            while at < deeds.count {
                 if r.stopped { return }
+                // Looking things up takes a while and nothing depends on the order, so it is done all at once.
+                let together = deeds[at...].prefix { looksUp($0.0, r, id) }
+                if together.count > 1 {
+                    let jobs = together.map { d, step in Task { await carryOut(d, step, r, id) } }
+                    for j in jobs { results.append(await j.value) }
+                    at += jobs.count
+                    continue
+                }
+                let (d, step) = deeds[at]
+                at += 1
                 let before = chats.first { $0.id == id }?.folder
                 results.append(await carryOut(d, step, r, id))
                 // The rest was meant for the folder that has only now been opened.
@@ -336,7 +366,7 @@ final class ChatModel: ObservableObject {
             if cut { results.append("One action was not complete, so it was not done. Write it again, in smaller pieces if it is long.") }
             failures = r.parts.suffix(parts.count).contains { $0.step?.state == .done } ? 0 : failures + 1
             if failures == 6 { throw ProviderError("It kept trying things that did not work, so it was stopped. Tell it what to do differently.") }
-            next = "What happened:\n\n" + results.joined(separator: "\n\n")
+            next = "Tandem carried out your actions. This is what really came back, and it replaces anything you guessed:\n\n" + results.joined(separator: "\n\n")
             story.append(next)
             if round == Self.rounds - 1 { throw ProviderError("Stopped after \(Self.rounds) rounds of work. Say “carry on” to go further.") }
         }
@@ -344,6 +374,31 @@ final class ChatModel: ObservableObject {
 
     private func place(_ id: UUID) -> String? {
         chats.first { $0.id == id }?.folder.flatMap { try? Workspace($0).introduction() }
+    }
+
+    /// Whether this can be done without asking, next to others like it.
+    private func looksUp(_ d: Deed, _ r: LiveReply, _ id: UUID) -> Bool {
+        switch d {
+        case .web: return true
+        case .page(let u): return knows(u, r, id)
+        default: return false
+        }
+    }
+
+    /// An address the user wrote or a search found. One that a model made up could carry something private with it, so that is asked about.
+    private func knows(_ url: String, _ r: LiveReply, _ id: UUID) -> Bool {
+        if allowed[id]?.contains("site " + Web.host(url)) == true { return true }
+        let page = Web.plain(url), messages = chats.first { $0.id == id }?.messages ?? []
+        func among(_ parts: [Chat.Part]) -> Bool { parts.contains { $0.step?.links?.contains { Web.plain($0.url) == page } == true } }
+        return among(r.parts) || messages.contains { m in among(m.parts ?? []) || m.role == .user && Web.addresses(in: m.text).contains { Web.plain($0) == page } }
+    }
+
+    /// Runs something that Stop has to be able to end.
+    private func lookUp<T: Sendable>(_ step: UUID, _ r: LiveReply, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let job = Task.detached { try await work() }
+        r.lookups[step] = { job.cancel() }
+        defer { r.lookups[step] = nil }
+        return try await job.value
     }
 
     /// Does one thing, asking first where it matters. Returns what the model is told.
@@ -370,11 +425,28 @@ final class ChatModel: ObservableObject {
                 touched += 1
                 return what + w.introduction()
             }
+            if case .web(let words) = d {
+                guard settings.web else { throw ProviderError("The user has switched web search off. They can turn it on under the message box.") }
+                r.change(step) { $0.state = .running }
+                let config = settings.config()
+                let found = try await lookUp(step, r) { try await Web.search(words, with: config) }
+                r.change(step) { $0.state = .done; $0.links = found.links }
+                return what + Web.told(found, limit: config.kind.isLocal ? 4_000 : 7_000)
+            }
+            if case .page(let url) = d {
+                guard settings.web else { throw ProviderError("The user has switched the web off. They can turn it on under the message box.") }
+                if !knows(url, r, id), !(await permit("Open this page?", always: "Yes, and don’t ask about \(Web.host(url)) again")) { return refused() }
+                r.change(step) { $0.state = .running }
+                let limit = settings.provider.isLocal ? 6_000 : 16_000
+                let page = try await lookUp(step, r) { try await Web.read(url, limit: limit) }
+                r.change(step) { $0.state = .done; $0.links = [Web.Link(title: page.title, url: url)] }
+                return what + page.title + "\n\n" + page.text
+            }
             guard let path = chats.first(where: { $0.id == id })?.folder else { throw ProviderError("No folder is open. Open one first.") }
             let w = try Workspace(path)
             r.change(step) { $0.state = .running }
             switch d {
-            case .folder: return ""
+            case .folder, .web, .page: return ""
             case .list(let p):
                 let out = try await Task.detached { try w.list(p) }.value
                 r.change(step) { $0.state = .done; $0.output = out }
@@ -455,7 +527,7 @@ final class ChatModel: ObservableObject {
     }
     private var told: Set<UUID> = []
 
-    private var system: String { Chat.system(instructions: settings.instructions, memory: settings.memory) }
+    private var system: String { Chat.system(instructions: settings.instructions, memory: settings.memory, web: settings.web ? Deed.web(onlyWikipedia: Web.onlyWikipedia(settings.provider)) : nil) }
 
     private func start(_ config: ProviderConfig, _ system: String) -> Session {
         let p = config.make()
