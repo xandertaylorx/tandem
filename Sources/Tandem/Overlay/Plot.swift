@@ -266,7 +266,10 @@ extension Plot {
         func y(_ v: Double) -> CGFloat { head + H * CGFloat((top - v) / max(top - bottom, .leastNonzeroMagnitude)) }
         // Years are spaced by how far apart they are.
         let years = first.compactMap { Double($0.label) }, timed = years.count == n && zip(years, years.dropFirst()).allSatisfy(<)
-        let xs = (0..<n).map { left + W * CGFloat(timed ? (years[$0] - years[0]) / (years[n - 1] - years[0]) : Double($0) / Double(max(1, n - 1))) }
+        let xs: [CGFloat] = (0..<n).map { (i: Int) -> CGFloat in
+            let along: Double = timed ? (years[i] - years[0]) / (years[n - 1] - years[0]) : Double(i) / Double(max(1, n - 1))
+            return left + W * CGFloat(along)
+        }
         let floor = head + H + (one ? 14 * k : 0)
         if one { p.add(.rule(CGPoint(x: 0, y: floor), CGPoint(x: left + W + widest / 2, y: floor), 1.2), time: 0.4) }
         else { p.ruled(ticks, like: first[0], from: left, to: left + W, size: 12 * k, y: y) }
@@ -278,7 +281,11 @@ extension Plot {
             // When the pen reaches each point.
             var gone = [CGFloat(0)]
             for (a, b) in zip(points, points.dropFirst()) { gone.append(gone.last! + hypot(b.x - a.x, b.y - a.y)) }
-            let passing = gone.map { g in (0...100).map { Double($0) / 100 }.first { Wet.pen($0) >= Double(g / max(1, gone.last!)) - 0.001 }! * 0.8 + at }
+            let whole = max(1, gone.last!), marks = (0...100).map { Double($0) / 100 }
+            let passing: [Double] = gone.map { (g: CGFloat) -> Double in
+                let share = Double(g / whole) - 0.001
+                return (marks.first { Wet.pen($0) >= share } ?? 1) * 0.8 + at
+            }
             guard one else { p.add(.dot(points[n - 1], 4.2 * k, color), passing[n - 1]); continue }
             for (c, when) in zip(points, passing) { p.add(.dot(c, (n > 24 ? 2.4 : 4.4) * k, color), when) }
             // The highest, the lowest and the last come first, so they are never the ones without room.
@@ -288,7 +295,8 @@ extension Plot {
             for j in keep + Array(0..<n) where done.insert(j).inserted {
                 let r = room(series.points[j].text, s, true)
                 guard let c = beside(points, j, r, k, clear: used, line: trail, in: area) else { continue }
-                used.append(CGRect(x: c.x - r.width / 2 - 3, y: c.y - r.height * 0.4, width: r.width + 6, height: r.height * 0.8))
+                let x: CGFloat = c.x - r.width / 2 - 3, y: CGFloat = c.y - r.height * 0.4
+                used.append(CGRect(x: x, y: y, width: r.width + 6, height: r.height * 0.8))
                 p.words.append(Word(text: series.points[j].text, at: c, side: 0.5, size: s, bold: true, delay: passing[j] + 0.05))
             }
         }
@@ -523,7 +531,11 @@ extension Plot {
             for r in column {
                 let at = 0.15 + 0.06 * Double(r.i), mid = y + r.height / 2, from = c.x + way * (half.width - 8 * k)
                 // A smooth bend out of the middle.
-                let bend = (0...16).map { j -> CGPoint in let u = Double(j) / 16; return CGPoint(x: from + (x - way * 4 * k - from) * u, y: c.y + (mid - c.y) * Wet.pen(u)) }
+                let to: CGFloat = x - way * 4 * k
+                let bend: [CGPoint] = (0...16).map { (j: Int) -> CGPoint in
+                    let u = CGFloat(j) / 16, rise = CGFloat(Wet.pen(Double(u)))
+                    return CGPoint(x: from + (to - from) * u, y: c.y + (mid - c.y) * rise)
+                }
                 p.add(.line(bend, Self.color(r.i % 5), 3 * k, curved: true), at, time: 0.4)
                 let low = p.write(r.name, CGPoint(x: x + way * 6 * k, y: y + 10 * k), side: n == 0 ? 0 : 1, size: s, bold: true, delay: at + 0.25)
                 p.write(r.under, CGPoint(x: x + way * 6 * k, y: low), side: n == 0 ? 0 : 1, size: 13 * k, faint: true, delay: at + 0.3)
