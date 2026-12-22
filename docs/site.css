@@ -68,7 +68,7 @@ h3{font-size:16px;font-weight:500}
 
 .three{display:grid;grid-template-columns:repeat(3,1fr);margin:44px calc(-1 * var(--gutter)) 0}.three.top{margin-top:0}.three p{color:var(--quiet);max-width:26em}
 .three>div{padding-inline:var(--gutter)}.three>div+div{border-left:1px solid var(--line)}
-.shots{margin:0;display:grid;grid-template-columns:2.18fr 1fr;grid-template-rows:1fr 1fr;gap:10px}.shots img{display:block;width:100%;height:100%;object-fit:cover;border-radius:16px;border:1px solid var(--line)}.shots img:first-child{grid-row:span 2;height:auto}.shots img:not(:first-child){min-height:0;height:0;min-height:100%}.shots figcaption{grid-column:1/-1;font-size:14px;color:var(--quiet)}
+.shots{margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.shots img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--line)}.shots figcaption{grid-column:1/-1;font-size:14px;color:var(--quiet)}
 .group{font:400 24px/1.2 var(--serif);letter-spacing:-.015em;margin-top:60px}.group+.three{margin-top:22px}
 .fine{margin-top:32px;font-size:14px;color:var(--quiet);max-width:56em}
 .ask{height:330px;border-radius:16px}.ask .panel{top:50%;translate:-50% -50%}
@@ -87,7 +87,7 @@ footer{position:relative;display:flex;justify-content:space-between;gap:24px 60p
   .nav .wrap{gap:8px;height:60px}.nav .pill{font-size:13px;padding-inline:12px}
   .cells{grid-template-columns:1fr 1fr}.cells b{margin-bottom:18px}.cells li{padding:18px 16px}
   .read,.three{grid-template-columns:1fr}.three{gap:20px}.three>div+div{border-left:0;border-top:1px solid var(--line);padding-top:20px}.sect{padding-block:60px 64px}
-  .shots{grid-template-columns:1fr 1fr;grid-template-rows:auto}.shots img:first-child{grid-column:1/-1;grid-row:auto}.shots img:not(:first-child){height:auto;min-height:0}.group{margin-top:44px}
+  .shots{grid-template-columns:1fr 1fr}.group{margin-top:44px}
   .card{min-height:0}.card pre{font-size:12px}.calc{margin-top:28px}
   .code pre{padding:68px 20px 22px;font-size:13px}footer{flex-direction:column}footer nav{flex-wrap:wrap}
 }

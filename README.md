@@ -8,9 +8,9 @@ It is an independent, open-source take on the idea behind ChatGPT's Skydive. It 
 
 Read the [Skydive feature comparison and implementation notes](SKYDIVE.md) for sources, architectural differences and current limits.
 
-[![Watch the 51 second film: Tandem, a second cursor for your Mac](docs/media/tandem-film.jpg)](https://tandem.crooli.com/#film)
+[![Watch the 33 second trailer: Tandem, a second cursor for your Mac](docs/media/tandem-trailer.jpg)](https://tandem.crooli.com/#film)
 
-![A small diagram card drawn by Tandem beside some notes, with a close button](docs/drawing.jpg)
+![Six drawings by Tandem: a line chart, a ring chart, a mind map, a cycle, a timeline and a sketch of a mug](docs/drawings.jpg)
 
 ## Use the model you have
 
@@ -38,7 +38,9 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Replies in place**: answers form like a drop of liquid and type out in a small bubble near what they are about, in empty space where there is some, black or white to stand out from what is behind it. Hover to keep one, or click × to dismiss it. Long answers and problems appear in the panel.
 - **Sketches**: ask for a picture and Tandem draws it in a clear spot, or on a sheet of paper when the screen is busy or dark.
 - **Explains**: ask how something works and it draws a small diagram on a card beside your work, laid out by the app, with an X to close it.
-- **Charts and games**: ask for figures and it plots them to scale with the values on the line, or play noughts and crosses on a grid that keeps every move in its square.
+- **Charts**: ask for figures and it plots them to scale: lines (one or several), bars, side-by-side bars, pie, scatter, funnel and progress. Say "now do it as bars" to change one that is up. Figures you do not give come from the model's memory.
+- **Diagrams**: timelines, mind maps, Venn diagrams, comparisons, tables, steps, cycles and trees, each on a card beside your work.
+- **Games**: play noughts and crosses on a grid that keeps every move in its square.
 - **Remembers**: standing instructions, plus anything you ask it to remember.
 - **Works without a model** for everyday things: "scroll down", "open Notes and close Safari", "click Save", "next tab", "turn it up", "search YouTube for lo-fi".
 
