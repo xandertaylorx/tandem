@@ -26,6 +26,8 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     @Published private(set) var taken: Date?
     private var settling: Task<Void, Never>?
     private var watching: Set<AnyCancellable> = []
+    /// When the question on show was asked.
+    @Published var asked = Date.distantPast
     let agent: Agent
     let voice: Voice
     let settings: Settings
@@ -71,6 +73,15 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
             }
             return Displays.flip(f)
         }
+        // This runs just before the panel changes, while it still has its old size.
+        agent.$approval.sink { [weak self] next in
+            MainActor.assumeIsolated {
+                guard let self, (next == nil) != (self.agent.approval == nil) else { return }
+                if next != nil { self.asked = Date(); return }
+                guard self.panel.isVisible, !self.compact, !self.tucked, !self.agent.inPanel, let f = self.agent.overlay.panelFrame() else { return }
+                self.agent.overlay.play(.answered(f))
+            }
+        }.store(in: &watching)
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         agent.onHide = { [weak self] in self?.hide() }
@@ -393,12 +404,17 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             if away { handle } else if small { bubble } else { full.frame(width: 380).transition(.opacity) }
         }
-        .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
+        .background(surface.shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
             .shadow(color: .black.opacity(away ? 0.16 : 0.13), radius: away ? 2 : 15, y: away ? 1 : 5).opacity(small ? 0 : 1))
-        .overlay(shape.strokeBorder(Look.line).opacity(small ? 0 : 1))
+        .overlay {
+            Clock(born: controller.asked, life: agent.approval == nil ? 0 : Drip.life, animate: !still) { t in
+                shape.strokeBorder(Look.line).opacity(small ? 0 : agent.approval == nil || still ? 1 : Wet.ramp(t, 0.7, Drip.life))
+            }.id(controller.asked)
+        }
         .clipShape(shape.inset(by: -20))
-        .animation(still ? nil : .spring(duration: 0.42, bounce: 0.28), value: small)
-        .animation(still ? nil : .spring(duration: 0.4, bounce: 0.24), value: away)
+        // A question pours out of the bar by itself. Anything else moving would carry its buttons along.
+        .animation(still || agent.approval != nil ? nil : .spring(duration: 0.42, bounce: 0.28), value: small)
+        .animation(still || agent.approval != nil ? nil : .spring(duration: 0.4, bounce: 0.24), value: away)
         .padding(.horizontal, away ? 3 : 20).padding(.bottom, away ? 6 : 20).padding(.top, away ? 2 : 20)
         // The margin counts too, or the panel would open out from under the pointer and close again.
         .contentShape(Rectangle()).onHover(perform: controller.hover)
@@ -435,9 +451,24 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             bar
             if let p = voice.problem { note(p, Look.problem) }
-            if let a = agent.approval { question(a) } else if agent.inPanel { answer }
+            if let a = agent.approval {
+                Clock(born: controller.asked, life: Drip.life, animate: !still) { t in
+                    question(a).opacity(Wet.ramp(t, Drip.ready, 0.3)).allowsHitTesting(t > Drip.ready)
+                }.id(controller.asked)
+            } else if agent.inPanel { answer }
             if showsActivity { activity }
         }
+    }
+
+    /// What everything sits on.
+    @ViewBuilder private var surface: some View {
+        if agent.approval != nil, !still {
+            GeometryReader { g in
+                Clock(born: controller.asked, life: Drip.life, animate: true) { t in
+                    if t < Drip.life { Drip(size: g.size, t: t) } else { shape.fill(Look.surface) }
+                }.id(controller.asked)
+            }
+        } else { shape.fill(Look.surface) }
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .circular) }

@@ -324,6 +324,7 @@ final class AXReader: @unchecked Sendable {
         var secure = false
         var editable = false
         var identity: AXKey?
+        var frame: CGRect?
     }
 
     func focus(pid: pid_t) async -> Focus {
@@ -337,7 +338,7 @@ final class AXReader: @unchecked Sendable {
                     .compactMap { e.text($0) }.first { !$0.isEmpty } ?? ""
                 c.resume(returning: Focus(label: label, secure: e.text(kAXSubroleAttribute) == kAXSecureTextFieldSubrole,
                                           editable: ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role),
-                                          identity: AXKey(element: e)))
+                                          identity: AXKey(element: e), frame: e.frame))
             }
         }
     }

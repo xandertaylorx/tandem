@@ -8,6 +8,10 @@ struct Splash: Identifiable {
         case heard(CGPoint, CGFloat)
         /// A window that has closed turns to liquid and pops. Something small makes fewer, smaller drops.
         case closed(CGRect, small: Bool)
+        /// A question has been answered. The panel is already its old size, so nothing is in the way of what comes next.
+        case answered(CGRect)
+        /// Something was sent, from here.
+        case sent(CGPoint)
     }
     let id = UUID()
     let born = Date()
@@ -17,12 +21,16 @@ struct Splash: Identifiable {
         switch kind {
         case .heard: return 0.95
         case .closed: return 1.1
+        case .answered: return 0.25
+        case .sent: return 0.34
         }
     }
     /// The room it needs.
     var area: CGRect {
         switch kind {
         case .heard(let c, let r): return CGRect(x: c.x - r * 4.6, y: c.y - r * 3.6, width: r * 9.2, height: r * 7.2)
+        case .answered(let r): return r.insetBy(dx: -20, dy: -20)
+        case .sent(let p): return CGRect(x: p.x - 60, y: p.y - 560, width: 430, height: 620)
         case .closed(let r, let small):
             let far: CGFloat = small ? 170 : 300
             return r.insetBy(dx: -30, dy: -30).union(CGRect(x: r.midX - far, y: r.midY - far, width: far * 2, height: far * 2))
@@ -40,6 +48,8 @@ struct SplashView: View {
                 switch splash.kind {
                 case .heard(let c, let r): heard(CGPoint(x: c.x - splash.area.minX, y: c.y - splash.area.minY), r, t)
                 case .closed(let r, let small): closed(r.offsetBy(dx: -splash.area.minX, dy: -splash.area.minY), small, t)
+                case .answered(let r): answered(r.offsetBy(dx: -splash.area.minX, dy: -splash.area.minY), t)
+                case .sent(let p): sent(CGPoint(x: p.x - splash.area.minX, y: p.y - splash.area.minY), t)
                 }
             }
         }
@@ -65,6 +75,31 @@ struct SplashView: View {
             }
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5).shadow(color: .black.opacity(0.2), radius: 9, y: 4)
+    }
+
+    /// What poured out of the bar is drawn back up into it. Only what is below the bar is drawn here.
+    private func answered(_ r: CGRect, _ t: Double) -> some View {
+        let k = 1 - Wet.pen(t / 0.25), bar = CGRect(x: r.minX, y: r.minY, width: r.width, height: Drip.bar)
+        return Canvas { g, size in
+            // Only the lower half of the bar can be overlapped.
+            var hole = Path(CGRect(x: 0, y: bar.midY, width: size.width, height: size.height - bar.midY))
+            hole = hole.subtracting(Path(roundedRect: bar, cornerRadius: Drip.corner))
+            g.clip(to: hole)
+            Wet.join(g, Look.surface, blur: 1 + 7 * min(1, t / 0.06)) { l in
+                l.fill(Path(roundedRect: bar, cornerRadius: Drip.corner), with: .color(.white))
+                let narrow = 14 * (1 - k), top = 10 * (1 - k)
+                l.fill(Path(roundedRect: CGRect(x: r.minX + narrow, y: r.minY + top, width: r.width - narrow * 2, height: Drip.bar - top + (r.height - Drip.bar) * k), cornerRadius: Drip.corner), with: .color(.white))
+            }
+        }
+    }
+
+    /// A drop flies off up and to the right, faster and faster, drawing its tail behind it.
+    private func sent(_ p: CGPoint, _ t: Double) -> some View {
+        let u = pow(min(1, t / 0.32), 3), gone = 1 - Wet.ramp(t, 0.27, 0.34), r = 15 * Wet.out(t / 0.08) * gone
+        func at(_ k: Double) -> CGPoint { CGPoint(x: p.x + 310 * k, y: p.y - 500 * k) }
+        let head = at(u), tail = at(max(u * 0.645, u - 0.32))
+        return Liquid(parts: [.streak(head, r, angle: atan2(-500, 310), by: 1 + 0.22 * u), .neck(head, tail, r * 0.72 * min(1, u * 12), 0.8 * gone)],
+                      color: Color(Palette.clay), softness: 2.5)
     }
 
     private func heard(_ c: CGPoint, _ R: CGFloat, _ t: Double) -> some View {

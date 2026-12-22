@@ -959,11 +959,12 @@ final class Agent: ObservableObject {
         let context = Safety.Context(bundleID: front?.bundleIdentifier ?? "", window: now.map.window,
                                      targetLabel: await label(of: c, now.map), focusedLabel: focus.label)
         guard !Task.isCancelled, free || (input.revision == observedRevision && observer.target?.processIdentifier == pid) else { return .look }
-        var draws = false
+        var draws = false, sending = false
         if case .stroke = c { draws = true }
         let mayDraw = draws && !settings.confirmAll && drawingIn == context.bundleID + context.window
         if !mayDraw, let reason = Safety.reason(for: c, in: context) ?? (settings.confirmAll ? "continue" : nil) {
             mildDecision = draws
+            sending = reason == Safety.sends
             let interaction = input.interaction
             guard await approve(c, reason, context) else {
                 if Task.isCancelled { return .finished }
@@ -999,6 +1000,7 @@ final class Agent: ObservableObject {
         let entry = Entry(text: describe(c, context, now.map))
         log.append(entry)
         record("Did", entry.text)
+        let button = sending ? await origin(of: c, now.map, focus) : nil
         let outcome = await act(c, now, pid, focus)
         if case .failed(let why) = outcome {
             if let i = log.firstIndex(where: { $0.id == entry.id }) { log[i].failed = true }
@@ -1006,6 +1008,8 @@ final class Agent: ObservableObject {
             notes.append("FAILED “\(c.summary)”: \(why)")
             return .look
         }
+        // Only something that was approved, and that went through.
+        if let button { overlay.play(.sent(button)) }
         if settings.speed.pause > 0 { try? await Task.sleep(for: .seconds(settings.speed.pause)) }
         return .proceed
     }
@@ -1166,6 +1170,12 @@ final class Agent: ObservableObject {
         record("Asked", approval!)
         speak(approval!)
         return await withCheckedContinuation { decision = $0 }
+    }
+
+    /// Where something is sent from: the button, or the end of the field that Return was pressed in.
+    private func origin(of c: Command, _ map: ScreenMap, _ focus: AXReader.Focus) async -> CGPoint? {
+        if case .click(let target, _) = c { return await actuator.locate(target, in: map).map { CGPoint(x: $0.midX, y: $0.midY) } }
+        return focus.frame.flatMap { $0.width > 0 ? CGPoint(x: $0.maxX - 16, y: $0.midY) : nil }
     }
 
     /// What the target says it is right now, plus what it said when the model looked.

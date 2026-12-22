@@ -166,9 +166,14 @@ struct BubbleView: View {
         let full = bubble.rect, about = bubble.from ?? CGPoint(x: full.minX - 40, y: full.maxY + 20)
         let way = CGVector(dx: about.x - full.minX - box.width / 2, dy: about.y - full.minY - box.height / 2), far = max(1, hypot(way.dx, way.dy))
         let reach = 1 / max(abs(way.dx / far) / (box.width / 2), abs(way.dy / far) / (box.height / 2), 0.001)
-        let gone = CGFloat(min(1, now / 0.42)), out = reach + 34 * k * (1 - gone) - 12 * k * gone
+        let gone = CGFloat(Wet.ramp(now, 0.2, 0.4)), out = reach + 22 * k * (1 - gone) - 12 * k * gone
         let start = CGPoint(x: m + box.width / 2 + way.dx / far * min(out, reach + 34 * k), y: m + box.height / 2 + way.dy / far * min(out, reach + 34 * k))
-        var parts: [Liquid.Part] = [.box(body, 20 * k), .drop(start, 9 * k * CGFloat(sin(.pi * min(1, now / 0.42 * 0.85 + 0.15))))]
+        // A neck joins it to what it is about, thinning away from the far end.
+        let thin = CGFloat(1 - Wet.ramp(now, 0.04, 0.35)), thick = 0.4 * 16 * k
+        let tip = CGPoint(x: start.x + way.dx / far * 12 * k, y: start.y + way.dy / far * 12 * k)
+        let root = CGPoint(x: m + box.width / 2 + way.dx / far * max(0, reach - 8 * k), y: m + box.height / 2 + way.dy / far * max(0, reach - 8 * k))
+        var parts: [Liquid.Part] = [.box(body, 20 * k)]
+        if thin > 0 { parts.append(.neck(root, tip, thick * (0.7 + 1.1 * thin), thick * 1.5 * thin * thin)) }
         // The front of the bubble leads the words and is drawn back in when they end.
         // On later lines the words are no longer at the edge.
         let swell = CGFloat(progress < 1 ? min(1, now / 0.2) : exp(-9 * ended)) * max(0, 2 - lines)

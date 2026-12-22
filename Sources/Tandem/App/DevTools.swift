@@ -361,6 +361,20 @@ enum DevTools {
             strip("close-card", CGSize(width: 440, height: 380), [0.02, 0.15, 0.3, 0.42, 0.6]) { _ in
                 SplashView(splash: Splash(kind: .closed(CGRect(x: 0, y: 0, width: 360, height: 260), small: true)), animate: true)
             }
+            strip("ask", CGSize(width: 420, height: 180), [0, 0.05, 0.1, 0.15, 0.22, 0.3, 0.45, 0.9]) { m in
+                Drip(size: CGSize(width: 380, height: 128), t: m).frame(width: 380, height: 128)
+                    .shadow(color: .black.opacity(0.13), radius: 15, y: 5)
+            }
+            strip("answered", CGSize(width: 420, height: 180), [0.01, 0.08, 0.12, 0.16, 0.2, 0.24]) { _ in
+                SplashView(splash: Splash(kind: .answered(CGRect(x: 0, y: 0, width: 380, height: 128))), animate: true)
+            }
+            strip("sent", CGSize(width: 430, height: 620), [0.05, 0.14, 0.2, 0.25, 0.28, 0.31]) { _ in
+                SplashView(splash: Splash(kind: .sent(.zero)), animate: true)
+            }
+            strip("reply", CGSize(width: 260, height: 150), [0.05, 0.1, 0.16, 0.22, 0.28, 0.34, 0.45, 2]) { m in
+                let b: Bubble = { var b = Bubble("Sent to Sam.", scale: 1); b.dark = true; b.from = CGPoint(x: b.size.width / 2, y: 120); return b }()
+                BubbleView(bubble: b, hovered: false, animate: true, close: {}, moment: m)
+            }
             exit(0)
         case "--ui-shots":
             guard let dir = value(1) else { return false }
@@ -408,6 +422,15 @@ enum DevTools {
                         try? await Task.sleep(for: .milliseconds(400))
                         if let v = app.panel.view { save(v, "panel-\(state)-\(look)") }
                     }
+                    a.approval = nil; a.message = ""
+                    try? await Task.sleep(for: .milliseconds(400))
+                    app.panel.asked = Date()
+                    a.approval = "Click “Send” in Mail?"
+                    for i in 1...4 {
+                        try? await Task.sleep(for: .milliseconds(i == 1 ? 5 : 55))
+                        if let v = app.panel.view { save(v, "asking-\(i)-\(look)") }
+                    }
+                    a.approval = nil
                     for tab in args.contains("--panel-only") ? [] : ["model", "behavior", "memory", "permissions", "feedback"] {
                         let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(settings: app.settings, journal: sample, tab: tab)))
                         w.isReleasedWhenClosed = false

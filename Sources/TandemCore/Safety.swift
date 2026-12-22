@@ -34,8 +34,11 @@ public enum Safety {
         "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm", "com.apple.ScriptEditor2",
     ]
 
+    /// The reason given for anything that leaves the Mac.
+    public static let sends = "send or publish something"
+
     private static let verbs: [(Set<String>, String)] = [
-        (["send", "reply", "post", "publish", "tweet", "submit", "share", "forward"], "send or publish something"),
+        (["send", "reply", "post", "publish", "tweet", "submit", "share", "forward"], sends),
         (["delete", "remove", "erase", "trash", "discard", "empty", "uninstall", "destroy", "wipe", "reset"],
          "delete something"),
         (["buy", "pay", "purchase", "order", "checkout", "subscribe", "transfer", "donate", "bid", "book"],
@@ -75,7 +78,7 @@ public enum Safety {
             if combo.key == "return" { return submitReason(c, modified: combo.flags.contains(.maskCommand)) }
             if combo.key == "delete", combo.flags.contains(.maskCommand), focusedIsList(c) { return "delete something" }
             if c.bundleID == "com.apple.mail", combo.key == "d",
-               combo.flags.contains(.maskCommand), combo.flags.contains(.maskShift) { return "send or publish something" }
+               combo.flags.contains(.maskCommand), combo.flags.contains(.maskShift) { return sends }
             if combo.key == "space" || combo.key == "escape" { return combo.key == "space" ? labelReason(c.focusedLabel) : nil }
             return nil
         case .confirm(let what): return what
@@ -90,9 +93,9 @@ public enum Safety {
 
     private static func submitReason(_ c: Context, modified: Bool = false) -> String? {
         if terminals.contains(c.bundleID) { return "run a command or script" }
-        if messaging.contains(c.bundleID), c.bundleID != "com.apple.mail" || modified { return "send or publish something" }
+        if messaging.contains(c.bundleID), c.bundleID != "com.apple.mail" || modified { return sends }
         let label = c.focusedLabel.lowercased()
-        if composers.contains(where: { words(label).contains($0) }) { return "send or publish something" }
+        if composers.contains(where: { words(label).contains($0) }) { return sends }
         return labelReason(c.focusedLabel)
     }
 
