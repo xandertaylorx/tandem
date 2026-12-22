@@ -344,21 +344,26 @@ enum DevTools {
                 exit(0)
             }
         case "--wet-shots":
-            // Strips of anything that moves, at fixed moments, on white, black and a picture: <folder> <picture> [name]
+            // Strips of anything that moves, at fixed moments, on white, black and a picture: <folder> <picture> [name] [film]
+            // With film, every frame over the picture is saved in <folder>/<name>.
             guard let dir = value(1), let photo = value(2).flatMap({ NSImage(contentsOfFile: $0) }) else { return false }
             func strip(_ name: String, _ size: CGSize, _ moments: [Double], @ViewBuilder _ view: (Double) -> some View) {
                 if let only = value(3), only != name { return }
+                let film = args.last == "film", frames = URL(fileURLWithPath: dir).appendingPathComponent(name)
+                if film { try? FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true) }
                 var shots: [CGImage] = []
-                for back in 0..<3 {
-                    for m in moments {
+                for back in film ? 2..<3 : 0..<3 {
+                    for (n, m) in (film ? Array(stride(from: moments[0].rounded(.down), to: moments.last! + 0.5, by: 1 / 30)) : moments).enumerated() {
                         let r = ImageRenderer(content: ZStack {
                             if back == 2 { Image(nsImage: photo).resizable().scaledToFill() } else { back == 0 ? Color.white : Color.black }
-                            view(m).environment(\.moment, m)
+                            view(m).frame(width: size.width, height: size.height).environment(\.moment, m)
                         }.frame(width: size.width, height: size.height).clipped())
                         r.scale = 2
-                        if let i = r.cgImage { shots.append(i) }
+                        guard let i = r.cgImage else { continue }
+                        if film { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: frames.appendingPathComponent(String(format: "%03d.png", n))) } else { shots.append(i) }
                     }
                 }
+                if film { return }
                 guard let image = Self.sheet(shots, across: moments.count) else { return }
                 try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
             }
