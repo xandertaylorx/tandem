@@ -6,11 +6,15 @@ public enum Aside: Equatable, Sendable {
     case model(String?)
     /// Get out of the way.
     case hide
+    /// Stop showing how and do it. Only means anything while teaching.
+    case takeOver
 
     public static func parse(_ text: String, asked: Bool = false) -> Aside? {
         let t = words(Instant.plain(text))
         if ["close yourself", "hide yourself", "go away", "hide tandem", "close tandem", "close the bar", "hide the bar", "close the panel",
             "hide the panel", "close your bar", "get out of the way", "quit yourself"].contains(t) { return .hide }
+        if ["do it for me", "just do it", "just do it for me", "you do it", "do it yourself", "do it for me instead", "stop teaching me", "stop showing me",
+            "do it"].contains(t) { return .takeOver }
         if ["switch model", "change model", "switch models", "change models", "switch the model", "change the model", "switch your model",
             "change your model", "use a different model"].contains(t) { return .model(nil) }
         for lead in ["switch model to ", "change model to ", "switch the model to ", "change the model to ", "switch your model to ",

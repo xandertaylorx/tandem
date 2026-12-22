@@ -194,6 +194,10 @@ final class Observer {
                                           size: size, elements: elements, menus: r.menus, displayCount: count,
                                           truncated: r.truncated)
         map.selection = r.selection
+        map.others = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.processIdentifier != pid && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                && !blocked.contains($0.bundleIdentifier ?? "")
+        }.compactMap(\.localizedName).sorted()
         return Observation(map: map, pid: pid, usedRecognition: used, needsEyes: readable < 12, windowFrame: r.windowFrame ?? windowFrame)
     }
 

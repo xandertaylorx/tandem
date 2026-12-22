@@ -260,7 +260,8 @@ final class Actuator {
                 try? await Task.sleep(for: .milliseconds(6))
                 guard await allowed(), !interrupted else { return stopped }
                 press(c.isNewline ? CGKeyCode(kVK_Return) : CGKeyCode(kVK_Tab))
-                try? await Task.sleep(for: .milliseconds(6))
+                // The next cell of a table takes a moment to be ready.
+                try? await Task.sleep(for: .milliseconds(c == "\t" ? 30 : 6))
             } else {
                 if chunk.utf16.count + c.utf16.count > 16 {
                     guard await allowed(), !interrupted else { return .failed("typing was interrupted") }

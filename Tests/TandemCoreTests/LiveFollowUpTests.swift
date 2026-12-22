@@ -7,10 +7,12 @@ final class LiveFollowUpTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard let kind = env["TANDEM_LIVE"].flatMap(ProviderKind.init) else { throw XCTSkip("set TANDEM_LIVE to run") }
         func map(_ window: String, _ elements: [ScreenElement] = []) -> String {
-            ScreenMap(app: "Google Chrome", window: window, display: CGRect(x: 0, y: 0, width: 1440, height: 810), size: CGSize(width: 1440, height: 810), elements: elements).describe()
+            var m = ScreenMap(app: window == "Desktop" ? "Finder" : window == "Presents" ? "Notes" : "Google Chrome", window: window, display: CGRect(x: 0, y: 0, width: 1440, height: 810), size: CGSize(width: 1440, height: 810), elements: elements)
+            m.others = ["Finder", "Google Chrome", "Notes"].filter { $0 != m.app }
+            return m.describe()
         }
         func board(_ title: String) -> String {
-            "\nON SHOW: your board “\(title)”. Written now without a board line: flow, cycle, tree, chart, bars or cells replaces what is on it, card replaces its notes, and shapes are added to it in the same coordinates. Do not clear first."
+"\n" + OnShow.board(title)
         }
         func has(_ c: [Command], _ test: (Command) -> Bool) -> Bool { c.contains(where: test) }
         func chart(_ c: [Command]) -> Bool { has(c) { if case .chart(let p, _) = $0 { return p.count > 3 }; return false } }
@@ -18,6 +20,7 @@ final class LiveFollowUpTests: XCTestCase {
         func boxes(_ c: [Command]) -> Bool {
             c.filter { if case .drag = $0 { return true }; return false }.count > 1 && c.filter { if case .type = $0 { return true }; return false }.count > 1 && !has(c, \.floats)
         }
+        func card(_ c: [Command], _ test: ([String]) -> Bool) -> Bool { has(c) { if case .card(_, let l) = $0 { return test(Array(l.dropFirst())) }; return false } }
         typealias Turns = [(say: String, window: String, ok: ([Command]) -> Bool)]
         let page = "Bread - Wikipedia", white = "Excalidraw Whiteboard"
         let cases: [(String, Turns)] = [
@@ -28,7 +31,18 @@ final class LiveFollowUpTests: XCTestCase {
                        ("Add actual figures." + board("GBP vs USD since 2001"), page, { c in chart(c) || has(c) { if case .card = $0 { return true }; if case .done = $0 { return true }; return false } })]),
             ("costs", [("draw me a graph of rent 900, food 300, travel 140 and fun 85", page, chart)]),
             ("white", [("draw on here, like make a whiteboard about how AI models are made\n" + Whiteboard.note, white, boxes)]),
-            ("hello", [("Hello?", page, { c in c.filter { switch $0 { case .say, .ask, .done(_): return true; default: return false } }.count == 1 })]),
+            ("list", [("Sketch a Christmas list on screen with Ann: chocolate, and Bob: a scarf. Then I'll say some things and you can add to it.", page, { c in card(c) { $0.count >= 2 } && !has(c) { if case .flow = $0 { return true }; return false } }),
+                      ("Let's add a film poster for Bob." + "\n" + OnShow.list("Christmas list", ["Ann: chocolate", "Bob: a scarf"], place: "right"), "Presents",
+                       { c in card(c) { $0.count == 2 && $0.contains { $0.contains("carf") && $0.lowercased().contains("poster") } } && !c.contains(where: \.controlsMac) }),
+                      ("Let's do a card for everyone too." + "\n" + OnShow.list("Christmas list", ["Ann: chocolate", "Bob: a scarf, a film poster"], place: "right"), "Presents",
+                       { c in card(c) { $0.count == 2 && $0.allSatisfy { $0.lowercased().contains("card") } } && !c.contains(where: \.controlsMac) })]),
+            ("tabs", [("What tabs do I have open?", "Desktop", { has($0) { if case .open(let n) = $0 { return n.contains("Chrome") }; return false } })]),
+            ("teach", [("Turn on Dark Mode.", page, { c in !c.contains(where: \.controlsMac) && has(c) { if case .watch = $0 { return true }; return false } }),
+                       ("Go on.\nThe user has not done it yet. Reply only with watch 600, and do not say or draw it again.", page, { c in c.count == 1 })]),
+            ("hello", [("Hello?", page, { c in 
+                // The app leaves out a question that repeats the one before it.
+                if c.count == 2, case .say(let s) = c[0], s.hasSuffix("?") { return true }
+                return c.filter { switch $0 { case .say, .ask, .done(_): return true; default: return false } }.count == 1  })]),
         ]
         let results = try await withThrowingTaskGroup(of: [Bool].self) { group in
             for (name, turns) in cases {
@@ -38,7 +52,7 @@ final class LiveFollowUpTests: XCTestCase {
                     var out: [Bool] = []
                     for t in turns {
                         var parser = CommandStream(), commands: [Command] = [], text = ""
-                        for try await d in try await p.stream(Turn(text: "USER: \(t.say)\nTEACHING MODE OFF. Follow the user's request.\n\(map(t.window))")) { text += d; commands += parser.feed(d) }
+                        for try await d in try await p.stream(Turn(text: "USER: \(t.say)\n\(name == "teach" ? Prompt.teaching : "TEACHING MODE OFF. Follow the user's request.")\n\(map(t.window))")) { text += d; commands += parser.feed(d) }
                         commands += parser.finish()
                         out.append(t.ok(commands))
                         print("\(out.last! ? "ok  " : "MISS") \(name): \(t.say.prefix(60).replacingOccurrences(of: "\n", with: " "))\n\(text)\n---")

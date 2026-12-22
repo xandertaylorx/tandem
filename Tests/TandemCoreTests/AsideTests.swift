@@ -12,6 +12,8 @@ final class AsideTests: XCTestCase {
         XCTAssertNil(Aside.parse("switch to Notes"))
         XCTAssertEqual(Aside.parse("Close yourself."), .hide)
         XCTAssertNil(Aside.parse("close this"))
+        XCTAssertEqual(Aside.parse("Just do it for me."), .takeOver)
+        XCTAssertNil(Aside.parse("do it again"))
     }
 
     func testConsent() {

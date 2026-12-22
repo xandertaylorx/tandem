@@ -29,6 +29,8 @@ public struct ScreenMap: Sendable {
     public var displayCount: Int
     public var truncated: Bool
     public var selection = ""
+    /// Other apps that are running. Only their names are known.
+    public var others: [String] = []
 
     public init(app: String, bundleID: String = "", window: String, display: CGRect, size: CGSize,
                 elements: [ScreenElement], menus: [String] = [], displayCount: Int = 1, truncated: Bool = false) {
@@ -66,6 +68,7 @@ public struct ScreenMap: Sendable {
     private var header: String {
         var s = "APP \(Self.clean(app, 60)) | WINDOW \(Self.clean(window, 100)) | SCREEN \(Int(size.width))x\(Int(size.height))"
         if displayCount > 1 { s += " | \(displayCount) DISPLAYS" }
+        if !others.isEmpty { s += "\nALSO OPEN, not shown here: " + others.map { Self.clean($0, 40) }.joined(separator: ", ") }
         if !selection.isEmpty { s += "\nSELECTED TEXT \"\(Self.clean(selection, 1200))\"" }
         return s
     }

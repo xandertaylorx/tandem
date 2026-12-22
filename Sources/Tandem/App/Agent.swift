@@ -220,9 +220,11 @@ final class Agent: ObservableObject {
         switch Aside.parse(text, asked: which) {
         case .hide: onHide(); return
         case .model(let name): chooseModel(name); return
-        case nil: break
+        case .takeOver where settings.guide && decision == nil: takeOver(); return
+        case .takeOver, nil: break
         }
         // Nothing can be done with “close the”, and the rest usually follows as its own request.
+        if !spoken.isEmpty, !running, !asking, ["sketch", "draw"].contains(t) { note("Didn’t catch the end of that"); return }
         if !spoken.isEmpty, !running, ["the", "my", "a", "to"].contains(t.split(separator: " ").last ?? ""), t.split(separator: " ").count <= 2 {
             note("Didn’t catch the end of that")
             return
@@ -264,6 +266,19 @@ final class Agent: ObservableObject {
             usingModel = false
             additions = []
             launch(continuing: false, plan: plan)
+        }
+    }
+
+    /// “Do it for me”: teaching ends and the last request is carried out.
+    private func takeOver() {
+        let last = goal, working = running
+        settings.guide = false
+        if working {
+            applySettings()
+            if phase == .suspended { resume() } else if !usingModel { stop(); submit(last) }
+        } else {
+            applySettings()
+            if last.isEmpty { answer("OK, I’ll do things for you from now on.") } else { submit(last) }
         }
     }
 
@@ -313,7 +328,11 @@ final class Agent: ObservableObject {
             do { try await run(goal, continuing: continuing, plan: plan) } catch is CancellationError {} catch {
                 if id == runID { isError = true; message = error.localizedDescription }
             }
-            if id == runID { finish(); if message.isEmpty, let last = log.last { note(last.text) } }
+            if id == runID { 
+                finish()
+                if settings.guide { note("Say “do it for me” and I will") }
+                else if message.isEmpty, let last = log.last { note(last.text) }
+            }
         }
     }
 
@@ -510,7 +529,7 @@ final class Agent: ObservableObject {
             turns += 1
             picturesSent += images.count
             let mode = settings.guide
-                ? "TEACHING MODE ON. Do not operate the Mac. Draw one step, watch for the user to do it, then clear and show the next step."
+                ? Prompt.teaching
                 : "TEACHING MODE OFF. Follow the user's request."
             let preamble = "\(note)\n\(mode)\nTIME \(Self.clock.string(from: Date()))\n"
             let stream = try await provider.stream(Turn(text: preamble + map, images: images,
@@ -524,9 +543,10 @@ final class Agent: ObservableObject {
                     if case .prose(let s) = c { remarks.append(s); acted += 1; continue }
                     // “What would you like?” does not need asking twice.
                     if case .say(let s) = previous, s.hasSuffix("?") {
-                        if case .done = c { next = .finished; continue }
                         if case .ask = c { asking = true; next = .finished; continue }
                     }
+                    // The same goes for an answer followed by a shorter version of itself.
+                    if case .say(let s) = previous, case .done(let d) = c, s.hasSuffix("?") || s.count >= d.count { next = .finished; continue }
                     previous = c
                     // An answer followed by a shorter summary of itself: the answer is what was asked for.
                     if case .done(let s) = c, !busy, !remarks.isEmpty, remarks.joined().count > s.count {
@@ -618,7 +638,7 @@ final class Agent: ObservableObject {
                     guard !Task.isCancelled else { return }
                     step = "Click the marked control."
                 }
-                message = step
+                message = step + (step.hasSuffix(".") ? "" : ".") + " I’m only showing you how. Say “do it for me” and I will."
                 speak(message)
                 return
             }
@@ -805,6 +825,16 @@ final class Agent: ObservableObject {
         case .watch(let s, let pace):
             phase = .watching
             let start = CFAbsoluteTimeGetCurrent()
+            if settings.guide {
+                // A video or an advert changes the screen all the time. Only the person clicking or typing means the step was tried.
+                let before = input.interaction
+                while input.interaction == before, CFAbsoluteTimeGetCurrent() - start < max(s, 60), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(80)) }
+                while input.busy, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(80)) }
+                await observer.stream.settle(quiet: 0.1, limit: 0.6)
+                notes.append(input.interaction != before ? "The user clicked or typed. If that did the step, clear and show the next one."
+                    : "The user has not done it yet. Reply only with watch 600, and do not say or draw it again.")
+                return .look
+            }
             // Let what Tandem just did finish appearing, and never ask faster than answers are useful.
             let before = observer.stream.changeCount
             try? await Task.sleep(for: .seconds(min(s, max(pace, 0.12))))
@@ -965,7 +995,7 @@ final class Agent: ObservableObject {
         defer { actuator.canContinue = { true } }
 
         phase = .acting
-        let entry = Entry(text: describe(c, context))
+        let entry = Entry(text: describe(c, context, now.map))
         log.append(entry)
         record("Did", entry.text)
         let outcome = await act(c, now, pid, focus)
@@ -1163,8 +1193,12 @@ final class Agent: ObservableObject {
         }
     }
 
-    private func describe(_ c: Command, _ context: Safety.Context) -> String {
-        guard !context.targetLabel.isEmpty else { return c.summary }
+    private func describe(_ c: Command, _ context: Safety.Context, _ map: ScreenMap? = nil) -> String {
+        guard !context.targetLabel.isEmpty else {
+            // “Click #42” means nothing to anyone.
+            if case .click(.element(let id), .single) = c, let role = map?.element(id)?.role { return "Click the " + (role == "textarea" || role == "field" ? "text" : role) }
+            return c.summary
+        }
         let name = "“\(context.targetLabel.prefix(50))”"
         switch c {
         case .click(_, .single): return "Click \(name)"

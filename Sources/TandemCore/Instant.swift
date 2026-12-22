@@ -125,7 +125,7 @@ public enum Instant {
     public static func unfinished(_ text: String) -> Bool {
         guard let last = text.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).last else { return false }
         return ["and", "then", "the", "a", "an", "to", "of", "for", "with", "in", "on", "at", "from", "my", "your", "this", "or", "but", "so",
-                "um", "uh", "like", "called", "saying", "says", "is", "please", "can", "you", "open", "close", "click", "type", "write"].contains(String(last))
+                "um", "uh", "like", "called", "saying", "says", "is", "please", "can", "you", "open", "close", "click", "type", "write", "sketch", "draw"].contains(String(last))
     }
 
     // MARK: Several at once

@@ -260,12 +260,9 @@ final class Overlay {
 
     /// What the model needs to know about its own drawings, which are not in the map.
     var shown: String? {
-        if let s = model.sketches.last {
-            return "ON SHOW: your sketch “\(s.name)”. Shapes written now without a sketch line are added to it, in the same 0 to 400 coordinates. To redraw it write sketch \(s.name) again; it stays in the same place, so do not clear first."
-        }
-        if let b = model.board {
-            return "ON SHOW: your board “\(b.title)”. Written now without a board line: flow, cycle, tree, chart, bars or cells replaces what is on it, card replaces its notes, and shapes are added to it in the same coordinates. Do not clear first."
-        }
+        if let s = model.sketches.last { return OnShow.sketch(s.name) }
+        if let b = model.board { return OnShow.board(b.title, steps: steps?.0 ?? [], notes: b.notes) }
+        if let p = model.pins.values.first(where: { !$0.points.isEmpty }) { return OnShow.list(p.text, p.points, place: p.place.rawValue) }
         return nil
     }
 
@@ -717,7 +714,8 @@ final class Overlay {
     func card(_ place: PinPlace, _ lines: [String], in area: CGRect) {
         // With a diagram, the points go under it rather than somewhere else on the screen.
         if model.board != nil {
-            model.board?.noteTitle = lines[0]
+            // A list with the same heading as its board needs it only once.
+            model.board?.noteTitle = lines[0].lowercased() == model.board?.title.lowercased() ? "" : lines[0]
             model.board?.notes = Array(lines.dropFirst())
             drawingBoard = true
             if steps != nil { fitSteps() }
