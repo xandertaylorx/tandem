@@ -64,6 +64,9 @@ final class OverlayModel: ObservableObject {
     @Published var hovered: UUID?
     @Published var bubble: Bubble?
     @Published var splashes: [Splash] = []
+    @Published var spoken: Spoken?
+    /// How loud the voice is right now.
+    var level: () -> Float = { 0 }
     /// The display being controlled, outlined while Tandem is acting.
     @Published var working: CGRect?
 }
@@ -217,11 +220,56 @@ final class Overlay {
     // MARK: Drops
 
     /// Plays something once. Nothing waits for it.
-    func play(_ kind: Splash.Kind) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    @discardableResult func play(_ kind: Splash.Kind) -> UUID? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
         let s = Splash(kind: kind)
         model.splashes.append(s)
         Task { try? await Task.sleep(for: .seconds(s.life + 0.1)); model.splashes.removeAll { $0.id == s.id } }
+        return s.id
+    }
+
+    /// The end of a circle that has just been wiped away. The next drawing may be reached from there.
+    private var left: (end: CGPoint, color: RGB, width: Double, at: Date)?
+
+    /// Carries the pen on to the next drawing. Returns how long that drawing waits for it.
+    private func travel(to p: CGPoint) -> Double {
+        defer { left = nil }
+        guard let l = left, Date().timeIntervalSince(l.at) < 1.2, hypot(p.x - l.end.x, p.y - l.end.y) > 40,
+              Displays.holding(CGRect(origin: l.end, size: CGSize(width: 1, height: 1))) == Displays.holding(CGRect(origin: p, size: CGSize(width: 1, height: 1))),
+              play(.journey(l.end, p, l.color, l.width)) != nil else { return 0 }
+        return 0.3
+    }
+
+    // MARK: What is being said
+
+    /// Shows what has been heard beside the drop that is listening.
+    func hear(_ words: String, beside drop: CGRect, leftwards: Bool) {
+        guard !words.isEmpty else { return lift() }
+        var s = model.spoken?.gone == nil ? model.spoken ?? Spoken() : Spoken()
+        let new = s.letters.isEmpty, before = s.shown
+        s.beside = drop
+        s.leftwards = leftwards
+        s.scale = Words.scale(bounds(drop).width)
+        s.hear(words)
+        model.spoken = s
+        guard new || s.shown != before else { return }
+        Task {
+            // Judged over all the room a line may take, so it does not change its mind halfway.
+            let screen = Displays.holding(drop), all = CGDisplayBounds(screen)
+            guard let clutter = await look(at: screen, all), let now = model.spoken else { return }
+            var r = now.rect
+            if leftwards { r.origin.x = r.maxX - Spoken.widest * now.scale }
+            r.size.width = Spoken.widest * now.scale
+            model.spoken?.tone = tone(r, clutter)
+        }
+    }
+
+    /// The words rise away once they have been taken.
+    func lift() {
+        guard let s = model.spoken, s.gone == nil else { return }
+        let now = Date()
+        model.spoken?.gone = now
+        Task { try? await Task.sleep(for: .seconds(SpokenView.lift + 0.05)); if model.spoken?.gone == now { model.spoken = nil } }
     }
 
     // MARK: Sketches
@@ -391,7 +439,10 @@ final class Overlay {
         mark.scale = Words.scale(bounds(rect).width)
         mark.sketch = canvas?.id ?? openBoard?.id
         if let canvas { mark.width *= canvas.rect.width / 400 }
-        if kind == .circle { mark.gap = gap(beside: rect) }
+        if kind == .circle {
+            mark.gap = gap(beside: rect)
+            if mark.sketch == nil, let start = Ring.points(rect, gap: mark.gap).first { mark.delay = travel(to: start) }
+        }
         if !text.isEmpty, ![.tag, .oval, .rect].contains(kind) { mark.label = room(for: mark) }
         model.marks.append(mark)
         if mark.sketch != nil { return }
@@ -407,6 +458,8 @@ final class Overlay {
             guard let i = model.marks.firstIndex(where: { $0.id == id }) else { return }
             if let found { trackers[id] = found.tracker; model.marks[i].rect = found.rect }
             model.marks[i].hidden = false
+            // The pen set off when it was asked for, so finding it is part of the journey.
+            model.marks[i].delay = max(0, model.marks[i].delay - Date().timeIntervalSince(model.marks[i].born))
             model.marks[i].born = Date()
         }
     }
@@ -555,6 +608,10 @@ final class Overlay {
         }
         fitSteps()
         reseat()
+        if let r = model.marks.first(where: { $0.sketch == b.id && $0.step == 0 })?.rect, r.width > 0 {
+            let wait = travel(to: CGPoint(x: r.midX, y: r.minY))
+            for i in model.marks.indices where model.marks[i].sketch == b.id { model.marks[i].delay += wait }
+        }
     }
 
     /// Starts whatever fills the board afresh, with room for it.
@@ -871,6 +928,10 @@ final class Overlay {
     }
 
     func clear() {
+        if let m = model.marks.last(where: { $0.kind == .circle && $0.sketch == nil && !$0.hidden }) {
+            let points = Ring.points(m.rect, gap: m.gap)
+            if play(.wiped(points, m.color, m.width)) != nil, let end = points.last { left = (end, m.color, m.width, Date()) }
+        }
         model.marks = []
         model.grid = nil
         model.numbers = []
@@ -1098,6 +1159,9 @@ struct OverlayView: View {
             if let b = model.bubble, here(b.rect) {
                 BubbleView(bubble: b, hovered: model.hovered == b.id, animate: animate, close: { remove(b.id) }, moment: moment)
                     .offset(x: b.origin.x - origin.x, y: b.origin.y - origin.y).id(b.id).transition(.opacity)
+            }
+            if let s = model.spoken, here(s.beside) {
+                SpokenView(spoken: s, level: model.level, animate: animate).offset(x: s.rect.minX - origin.x, y: s.rect.minY - origin.y)
             }
             ForEach(model.splashes) { s in
                 let r = local(s.area)

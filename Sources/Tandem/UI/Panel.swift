@@ -82,6 +82,14 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
                 self.agent.overlay.play(.answered(f))
             }
         }.store(in: &watching)
+        agent.overlay.model.level = { [weak voice] in voice?.level ?? 0 }
+        voice.$partial.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] words in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard self.settings.showsWords, self.compact, self.voice.listening, !words.isEmpty, let f = self.agent.overlay.panelFrame() else { return self.agent.overlay.lift() }
+                self.agent.overlay.hear(words, beside: f, leftwards: self.settings.corner == "right")
+            }
+        }.store(in: &watching)
         agent.releaseKeyboard = { [weak self] in self?.releaseKeyboard() ?? true }
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         agent.onHide = { [weak self] in self?.hide() }

@@ -45,6 +45,8 @@ final class Settings: ObservableObject {
     /// Writes conversations down so they can be looked back on. On unless switched off.
     @Published var journal: Bool { didSet { store.set(journal, forKey: "journal") } }
     /// The panel shrinks to a small handle when it is not being used.
+    /// What is heard is written beside the drop that is listening.
+    @Published var showsWords: Bool { didSet { store.set(showsWords, forKey: "showsWords") } }
     @Published var tucks: Bool { didSet { store.set(tucks, forKey: "tucks") } }
     @Published var introduced: Bool { didSet { store.set(introduced, forKey: "introduced") } }
 
@@ -66,6 +68,7 @@ final class Settings: ObservableObject {
         talkKey = s.string(forKey: "talkKey").flatMap(TalkKey.init(saved:)) ?? .rightCommand
         corner = s.string(forKey: "corner") ?? "center"
         journal = s.object(forKey: "journal") as? Bool ?? true
+        showsWords = s.object(forKey: "showsWords") as? Bool ?? true
         tucks = s.object(forKey: "tucks") as? Bool ?? true
         introduced = s.bool(forKey: "introduced")
     }

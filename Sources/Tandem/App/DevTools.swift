@@ -375,6 +375,24 @@ enum DevTools {
                 let b: Bubble = { var b = Bubble("Sent to Sam.", scale: 1); b.dark = true; b.from = CGPoint(x: b.size.width / 2, y: 120); return b }()
                 BubbleView(bubble: b, hovered: false, animate: true, close: {}, moment: m)
             }
+            strip("hello", Hello.size, [0.15, 0.3, 0.45, 0.6, 0.72, 0.8, 0.95, 1.12, 1.35, 1.6, 1.85]) { m in Hello(t: m) }
+            strip("journey", CGSize(width: 640, height: 340), [0.05, 0.15, 0.22, 0.3, 0.4, 0.5]) { _ in
+                ZStack(alignment: .topLeading) {
+                    SplashView(splash: Splash(kind: .wiped(Ring.points(CGRect(x: 40, y: 60, width: 180, height: 26)), Palette.clay, 3)), animate: true).offset(x: 10, y: 40)
+                    SplashView(splash: Splash(kind: .journey(CGPoint(x: 0, y: 0), CGPoint(x: 380, y: 220), Palette.clay, 3)), animate: true).offset(x: 160, y: 40)
+                }
+            }
+            strip("spoken", CGSize(width: 390, height: 110), [100.1, 100.3, 100.6, 101, 101.6, 102.1, 102.25]) { m in
+                let at = { (s: Double) in Date(timeIntervalSinceReferenceDate: s) }
+                let s: Spoken = {
+                    var s = Spoken()
+                    for (when, words) in [(100, "Close"), (100.3, "Close calculate"), (100.6, "Close Calculator and open"), (101.2, "Close Calculator and open my kitchen notes")] where when <= m { s.hear(words, now: at(when)) }
+                    if m > 102 { s.gone = at(102) }
+                    s.tone = Tone(light: true, bare: m == 101)
+                    return s
+                }()
+                SpokenView(spoken: s, level: { m == 101.6 ? 0 : 0.5 }, animate: true)
+            }
             exit(0)
         case "--ui-shots":
             guard let dir = value(1) else { return false }

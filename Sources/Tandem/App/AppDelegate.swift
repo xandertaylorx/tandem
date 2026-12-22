@@ -31,6 +31,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Speakers.recover()
         panel.show()
+        greet()
+    }
+
+    /// Once only, and gone at the first click or key.
+    private func greet() {
+        guard !UserDefaults.standard.bool(forKey: "greeted"), let screen = NSScreen.main else { return }
+        UserDefaults.standard.set(true, forKey: "greeted")
+        let f = Displays.flip(screen.frame), overlay = agent.overlay
+        guard let id = overlay.play(.hello(CGPoint(x: f.midX, y: f.minY + f.height * 0.42))) else { return }
+        var monitors: [Any] = []
+        func skip() {
+            overlay.model.splashes.removeAll { $0.id == id }
+            monitors.forEach(NSEvent.removeMonitor)
+            monitors = []
+        }
+        let any: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .keyDown]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: any, handler: { _ in MainActor.assumeIsolated { skip() } }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: any, handler: { e in MainActor.assumeIsolated { skip() }; return e }) { monitors.append(m) }
+        Task { try? await Task.sleep(for: .seconds(Hello.life + 0.1)); skip() }
     }
 
     private func settingsChanged() {
