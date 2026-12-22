@@ -155,7 +155,7 @@ public actor HTTPProvider: ModelProvider {
             }
             var b: [String: Any] = ["model": config.model, "messages": m, "stream": true]
             if config.kind == .openai {
-                if !rejected.contains("reasoning_effort") { b["reasoning_effort"] = "low" }
+                if !rejected.contains("reasoning_effort") { b["reasoning_effort"] = config.effort }
                 if config.fast, !rejected.contains("service_tier") { b["service_tier"] = "priority" }
             }
             return ("chat/completions", b)
@@ -170,12 +170,12 @@ public actor HTTPProvider: ModelProvider {
                 return ["role": $0.role, "content": c]
             }
             var b: [String: Any] = [
-                "model": config.model, "max_tokens": 8_192, "stream": true, "messages": m,
+                "model": config.model, "max_tokens": config.effort == "low" ? 8_192 : 32_000, "stream": true, "messages": m,
                 "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
                 "cache_control": ["type": "ephemeral"],
             ]
             if let t = Self.thinking(config.model) { b["thinking"] = ["type": t] }
-            if Self.supportsEffort(config.model) { b["output_config"] = ["effort": "low"] }
+            if Self.supportsEffort(config.model) { b["output_config"] = ["effort": config.effort] }
             if config.fast, config.model == "claude-opus-5-5" { b["speed"] = "fast" }
             return ("messages", b)
         }

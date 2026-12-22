@@ -6,7 +6,7 @@ import TandemCore
 /// panel redraws, which happens many times a second while the microphone is on, so its submenus closed under the pointer.
 @MainActor
 enum OptionsMenu {
-    private final class Item: NSMenuItem {
+    final class Item: NSMenuItem {
         private let run: () -> Void
         init(_ title: String, on: Bool = false, run: @escaping () -> Void) {
             self.run = run
@@ -32,9 +32,7 @@ enum OptionsMenu {
             menu.addItem(parent)
         }
 
-        choices("Use", settings.provider.title, ProviderKind.allCases.map { kind in
-            Item(kind.title, on: kind == settings.provider) { settings.provider = kind }
-        })
+        choices("Use", settings.provider.title, uses(settings))
         let models = settings.modelChoices
         if models.count > 1 {
             choices("Model", models.first { $0.id == settings.model }?.title ?? settings.model, models.map { m in
@@ -48,11 +46,33 @@ enum OptionsMenu {
         menu.addItem(Item("Show me how instead", on: settings.guide) { settings.guide.toggle() })
         menu.addItem(Item("Show activity", on: showsActivity.wrappedValue) { showsActivity.wrappedValue.toggle() })
         menu.addItem(.separator())
+        menu.addItem(Item("Open chat window") { controller.openChat() })
         menu.addItem(Item("New conversation", run: agent.newConversation))
         menu.addItem(Item("Clear drawings") { agent.overlay.clear() })
         menu.addItem(.separator())
         menu.addItem(Item("Settings…") { controller.openSettings() })
         menu.addItem(Item("Close Tandem panel", run: controller.hide))
+        return menu
+    }
+}
+
+extension OptionsMenu {
+    static func uses(_ settings: Settings) -> [Item] {
+        ProviderKind.allCases.map { kind in Item(kind.title, on: kind == settings.provider) { settings.provider = kind } }
+    }
+
+    /// Only which model answers, for the chat window.
+    static func models(_ settings: Settings, openSettings: @escaping () -> Void) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for m in settings.modelChoices { menu.addItem(Item(m.title, on: m.id == settings.model) { settings.model = m.id }) }
+        menu.addItem(.separator())
+        let use = NSMenuItem(title: "Use", action: nil, keyEquivalent: ""), sub = NSMenu()
+        sub.autoenablesItems = false
+        uses(settings).forEach(sub.addItem)
+        use.submenu = sub
+        menu.addItem(use)
+        menu.addItem(Item("Model settings…", run: openSettings))
         return menu
     }
 }

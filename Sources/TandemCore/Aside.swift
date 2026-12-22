@@ -8,11 +8,15 @@ public enum Aside: Equatable, Sendable {
     case hide
     /// Stop showing how and do it. Only means anything while teaching.
     case takeOver
+    /// Open the chat window.
+    case chat
 
     public static func parse(_ text: String, asked: Bool = false) -> Aside? {
         let t = words(Instant.plain(text))
         if ["close yourself", "hide yourself", "go away", "hide tandem", "close tandem", "close the bar", "hide the bar", "close the panel",
             "hide the panel", "close your bar", "get out of the way", "quit yourself"].contains(t) { return .hide }
+        if ["open chat", "open the chat", "open chat mode", "chat mode", "open the chat window", "open chat window", "open tandem chat",
+            "open your chat"].contains(t) { return .chat }
         if ["do it for me", "just do it", "just do it for me", "you do it", "do it yourself", "do it for me instead", "stop teaching me", "stop showing me",
             "do it"].contains(t) { return .takeOver }
         if ["switch model", "change model", "switch models", "change models", "switch the model", "change the model", "switch your model",

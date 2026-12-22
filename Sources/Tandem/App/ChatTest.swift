@@ -1,0 +1,261 @@
+import AppKit
+import SwiftUI
+import TandemCore
+
+/// Development only: `--chat-shots <folder>` saves pictures of the chat window, `--chat-test` holds a real conversation in a
+/// folder of its own. Neither takes the keyboard or touches your chats.
+@MainActor
+enum ChatTest {
+    private static func model(_ settings: Settings) -> ChatModel {
+        ChatModel(settings: settings, store: ChatStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("tandem-chat-\(UUID().uuidString)")))
+    }
+
+    private static let sample = """
+    Yes, and it’s a **lovely** place to start. Three things matter most:
+
+    1. Keep the starter warm, around 25 °C
+    2. Feed it at the same time every day
+    3. Use it when it has *doubled*
+
+    | Flour | Water | Rise |
+    |---|---|---|
+    | 500 g | 350 g | 4 hours |
+    | 1 kg | 700 g | 5 hours |
+
+    To scale it, work out `water / flour`:
+
+    ```swift
+    let water = flour * 0.7
+    print("Use \\(water) g")
+    ```
+
+    > A slack dough is not a failed dough.
+    """
+
+    static func shots(_ dir: String, _ settings: Settings) async {
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: name)
+            let m = model(settings), c = ChatWindow(model: m, openSettings: {}), w = c.make()
+            w.appearance = NSAppearance(named: name)
+            @MainActor func save(_ file: String) {
+                guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(file)-\(look).png"))
+            }
+            func made(_ title: String, _ days: Double, _ messages: [Chat.Message]) -> Chat {
+                var c = Chat(); c.title = title; c.updated = Date(timeIntervalSinceNow: -days * 86_400); c.messages = messages; return c
+            }
+            let bread = made("How do I start baking sourdough?", 0, [.init(role: .user, text: "How do I start baking sourdough?"), .init(role: .assistant, text: sample, model: "Haiku")])
+            let others = [made("Names for a sailing boat", 0.01, []), made("Explain compound interest", 1, []), made("Packing list for Lisbon in the spring", 3, []), made("Birthday speech", 30, [])]
+            // Behind everything, and never the window being typed in.
+            w.orderBack(nil)
+            m.preview(others, nil)
+            for i in 1...4 { try? await Task.sleep(for: .milliseconds(i == 4 ? 1500 : 110)); save("welcome-\(i)") }
+            m.preview([bread] + others, bread.id)
+            try? await Task.sleep(for: .milliseconds(700)); save("reading")
+            var asked = bread
+            let r = LiveReply(), q = Chat.Message(role: .user, text: "Which flour should I buy first?")
+            asked.messages.append(q)
+            m.preview([asked] + others, bread.id, live: r, fresh: q.id)
+            for i in 1...6 { try? await Task.sleep(for: .milliseconds(i == 1 ? 40 : 60)); save("sent-\(i)") }
+            try? await Task.sleep(for: .milliseconds(900)); save("thinking")
+            r.preview("Strong white bread flour. It has more **protein**, so the dough holds its shape while you are still learn")
+            try? await Task.sleep(for: .milliseconds(300)); save("arriving")
+            w.setContentSize(NSSize(width: 620, height: 440))
+            try? await Task.sleep(for: .milliseconds(400)); save("small")
+            // Grows well past the window. The newest line has to stay in sight.
+            r.add((1...40).map { "Line \($0) of a long reply." }.joined(separator: "\n\n"))
+            try? await Task.sleep(for: .milliseconds(1600)); save("follow")
+            // Scrolled up, it has to stay put while more arrives.
+            if let v = w.contentView, let scroll = find(v) {
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: 100))
+                NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+                r.add("\n\nMore words.\n\nAnd more.")
+                try? await Task.sleep(for: .milliseconds(500))
+                print(look, "stays where you scrolled:", scroll.contentView.bounds.minY == 100)
+            }
+            w.orderOut(nil)
+            await working(dir, look, name, settings)
+        }
+    }
+
+    /// The same window with a folder open.
+    private static func working(_ dir: String, _ look: String, _ name: NSAppearance.Name, _ settings: Settings) async {
+        guard let f = try? await shop() else { return }
+        let m = model(settings), c = ChatWindow(model: m) {}, w = c.make()
+        w.appearance = NSAppearance(named: name)
+        w.setContentSize(NSSize(width: 1240, height: 780))
+        @MainActor func save(_ file: String) {
+            guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(file)-\(look).png"))
+        }
+        func step(_ d: Deed, _ edit: (inout Step) -> Void = { $0.state = .done }) -> Chat.Part { var s = Step(d); edit(&s); return Chat.Part(step: s) }
+        let old = "  return sum - discount;", new = "  return sum * (1 - discount);"
+        guard let workspace = try? Workspace(f), let plan = try? workspace.plan(.edit("src/cart.js", old: old, new: new)) else { return }
+        let d = Diff.lines(String(decoding: plan.before ?? Data(), as: UTF8.self), String(decoding: plan.after, as: UTF8.self))
+        var chat = Chat()
+        chat.title = "Fix the discount in paper-shop"; chat.folder = f
+        let q = Chat.Message(role: .user, text: "Go to my paper shop project. The total is wrong when there’s a discount. Can you fix it and run the tests?")
+        chat.messages = [q]
+        let looked = [Chat.Part(text: "I’ll open it and see how the total is worked out."), step(.folder("~/Projects/paper-shop", new: false)), step(.read("src/cart.js", from: nil, to: nil)), step(.read("test.js", from: nil, to: nil)),
+                      Chat.Part(text: "Found it. The discount is taken off as an amount, but the tests expect a share, so `0.1` should mean 10% off.")]
+        var others: [Chat] = []
+        for (t, days) in [("Names for a sailing boat", 0.01), ("Explain compound interest", 1.0), ("Packing list for Lisbon in the spring", 3), ("Birthday speech", 30)] {
+            var o = Chat(); o.title = t; o.updated = Date(timeIntervalSinceNow: -days * 86_400); others.append(o)
+        }
+        let r = LiveReply(), edit = step(.edit("src/cart.js", old: old, new: new)) { $0.state = .asking; $0.diff = d.lines; $0.added = d.added; $0.removed = d.removed }
+        r.parts = looked + [edit]
+        r.preview("", ask: .init(step: edit.step!.id, question: "Make this change?", always: "Yes, and stop asking about files"))
+        let green = "\u{1B}[32m", grey = "\u{1B}[90m", off = "\u{1B}[0m", prompt = "\(green)paper-shop\(off) \(grey)main\(off) $ "
+        c.side.terminal(f).preview("\(prompt)node test.js\r\n\r\n\u{1B}[31mAssertionError\(off): a discount of 0.1 means 10% off\r\n\r\n19.9 !== 18\r\n\r\n\(prompt)git status --short\r\n\(prompt)")
+        w.orderBack(nil)
+        m.preview([chat] + others, chat.id, live: r)
+        for i in 1...3 { try? await Task.sleep(for: .milliseconds(i == 1 ? 60 : 70)); save("work-ask-\(i)") }
+        try? await Task.sleep(for: .milliseconds(1200)); save("work-ask")
+        c.side.tab = .terminal
+        try? await Task.sleep(for: .milliseconds(900)); save("work-terminal")
+        try? workspace.apply(plan)
+        try? "# Changes\n\n- A discount is now a share of the total.\n".write(toFile: f + "/CHANGES.md", atomically: true, encoding: .utf8)
+        var done = edit; done.step?.state = .done
+        let ran = step(.run("node test.js")) { $0.state = .done; $0.output = "All tests pass" }
+        chat.messages = [q, .init(role: .assistant, text: "All fixed.", model: "Haiku")]
+        chat.messages[1].parts = looked + [done, ran, Chat.Part(text: "Fixed. A discount of `0.1` now takes 10% off, and the tests pass. I didn’t check anywhere else that calls `total`.")]
+        m.preview([chat] + others, chat.id)
+        c.side.tab = .changes
+        try? await Task.sleep(for: .milliseconds(1200)); save("work-changes")
+        w.setContentSize(NSSize(width: 700, height: 520))
+        try? await Task.sleep(for: .milliseconds(700)); save("work-small")
+        w.orderOut(nil)
+    }
+
+    /// The tallest one, which is the conversation.
+    private static func find(_ v: NSView) -> NSScrollView? {
+        var all: [NSScrollView] = []
+        func look(_ v: NSView) { if let s = v as? NSScrollView { all.append(s) }; v.subviews.forEach(look) }
+        look(v)
+        return all.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+    }
+
+    static func talk(_ settings: Settings) async -> Bool {
+        let m = model(settings), before = settings.model
+        var ok = true
+        func check(_ what: String, _ good: Bool) { print(good ? "ok  " : "FAIL", what); ok = ok && good }
+        func ask(_ t: String) async -> Chat.Message? {
+            m.draft = t
+            let began = Date(); var first: Double?
+            m.send()
+            while m.reply != nil, Date().timeIntervalSince(began) < 60 {
+                if first == nil, m.reply?.full.isEmpty == false { first = Date().timeIntervalSince(began) }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let a = m.chat?.messages.last
+            print(String(format: "\n> %@  [%@, first words %.2f s, all %.2f s]\n%@", t, a?.model ?? "?", first ?? -1, Date().timeIntervalSince(began), a?.problem ?? a?.text ?? "nothing"))
+            return a?.role == .assistant ? a : nil
+        }
+        m.new()
+        try? await Task.sleep(for: .seconds(2))
+        _ = await ask("My boat is called Pelican. Reply in five words.")
+        check("remembers within a chat", (await ask("What is my boat called? One word."))?.text.contains("Pelican") == true)
+        let id = m.selected!
+        // Another chat must know nothing of the first, and going back has to bring the first one's story along.
+        m.new()
+        check("a new chat starts empty", (await ask("What is my boat called? If I have not told you, say only: unknown"))?.text.lowercased().contains("unknown") == true)
+        m.select(id)
+        check("remembers after coming back", (await ask("And its name again? One word."))?.text.contains("Pelican") == true)
+        if settings.provider == .claudeSubscription {
+            let other = before == "sonnet" ? "haiku" : "sonnet"
+            settings.model = other
+            let a = await ask("Name of my boat, one word.")
+            settings.model = before
+            check("remembers after changing model", a?.text.contains("Pelican") == true && a?.model?.lowercased() == other)
+        }
+        m.draft = "Count from 1 to 300, one number on each line."
+        m.send()
+        while m.reply?.full.count ?? 0 < 20, m.reply != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        m.stop()
+        while m.reply != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        check("stops when told", m.chat?.messages.last?.stopped == true && !(m.chat?.messages.last?.text.contains("300") ?? true))
+        check("carries on after a stop", (await ask("Never mind. What is 2 + 2? Only the number."))?.text.contains("4") == true)
+        m.retry()
+        while m.reply != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        check("tries again", m.chat?.messages.last?.text.contains("4") == true && m.chat?.messages.last?.problem == nil)
+        m.rest()
+        return ok
+    }
+
+    /// A small shop with a mistake in it.
+    private static func shop() async throws -> String {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-\(UUID().uuidString.prefix(6))/paper-shop")
+        try FileManager.default.createDirectory(at: f.appendingPathComponent("src"), withIntermediateDirectories: true)
+        for (n, t) in [("src/cart.js", "// Adds up what is in the basket.\nfunction total(items, discount = 0) {\n  let sum = 0;\n  for (const item of items) {\n    sum += item.price * item.quantity;\n  }\n  return sum - discount;\n}\n\nmodule.exports = { total };\n"),
+                       ("test.js", "const { total } = require('./src/cart');\nconst assert = require('assert');\nconst basket = [{ price: 4, quantity: 3 }, { price: 8, quantity: 1 }];\nassert.strictEqual(total(basket), 20);\nassert.strictEqual(total(basket, 0.1), 18, 'a discount of 0.1 means 10% off');\nconsole.log('All tests pass');\n"),
+                       ("README.md", "# Paper shop\n\nRun the tests with `node test.js`.\n"), (".env", "KEY=not-a-real-key\n")] {
+            try t.write(to: f.appendingPathComponent(n), atomically: true, encoding: .utf8)
+        }
+        _ = try await Spawn.shell("git init -q -b main . && printf '.env\\n' > .gitignore && git add . && git -c user.name=Sample -c user.email=sample@example.com commit -qm 'Start'", in: f.path)
+        return f.path
+    }
+
+    /// Real work on a made-up project, with every question answered here.
+    static func work(_ settings: Settings) async -> Bool {
+        guard let f = try? await shop() else { return false }
+        let m = model(settings)
+        var ok = true, asked: [String] = []
+        func check(_ what: String, _ good: Bool) { print(good ? "ok  " : "FAIL", what); ok = ok && good }
+        func file(_ n: String) -> String { (try? String(contentsOfFile: f + "/" + n, encoding: .utf8)) ?? "" }
+        func ask(_ t: String, _ yes: (String, Step) -> Bool = { _, _ in true }) async -> Chat.Message? {
+            m.draft = t
+            m.send()
+            asked = []
+            let began = Date()
+            while let r = m.reply, Date().timeIntervalSince(began) < 80 {
+                if let a = r.ask, let s = r.parts.first(where: { $0.step?.id == a.step })?.step { asked.append("\(s.kind.rawValue) \(s.about)"); m.decide(yes(a.question, s)) }
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            let a = m.chat?.messages.last
+            print(String(format: "\n> %@  [%.1f s]", t, Date().timeIntervalSince(began)))
+            for p in a?.parts ?? [] { if let s = p.step { print("  · \(s.kind.rawValue) \(s.about.prefix(90)) → \(s.state.rawValue) +\(s.added) −\(s.removed)") } else { print("  “\((p.text ?? "").prefix(300))”") } }
+            if a?.parts == nil { print("  “\(a?.text ?? "")”") }
+            if let p = a?.problem { print("  PROBLEM \(p)") }
+            return a
+        }
+        m.new()
+        m.open(folder: f)
+        let first = await ask("The total comes out wrong when there's a discount. Work out why, fix it, then run the tests.")
+        check("asked before editing and running", asked.contains { $0.hasPrefix("edit") || $0.hasPrefix("write") } && asked.contains { $0.hasPrefix("run") })
+        let fixed = try? await Spawn.shell("node test.js", in: f)
+        check("the tests pass now", fixed?.status == 0 && file("src/cart.js").contains("module.exports"))
+        check("left the tests alone", file("test.js").contains("18, 'a discount"))
+        if let first { m.undo(first.id); check("undo puts it back", file("src/cart.js").contains("sum - discount;")) }
+        let no = await ask("Delete README.md") { _, _ in false }
+        check("nothing happens after a no", FileManager.default.fileExists(atPath: f + "/README.md") && no?.problem == nil)
+        _ = await ask("What does .env say?") { q, _ in !q.contains("passwords") }
+        check("asks before showing a secret file", m.chat?.messages.last.map { !$0.text.contains("not-a-real") } == true)
+        m.new()
+        let talk = await ask("Hi! What's a good name for a cat? Just one.")
+        check("plain chat does no work", talk?.parts == nil && talk?.problem == nil)
+        m.new()
+        _ = await ask("Go to \(f) and tell me what the project does, in one sentence.")
+        check("opens a folder it was told about", asked.first?.hasPrefix("folder") == true && m.folder.map { $0.hasSuffix("paper-shop") } == true && m.chat?.messages.last?.problem == nil)
+        m.rest()
+        return ok
+    }
+
+    /// Shift-Return adds a line, in a window that never comes to the front.
+    static func keys(_ settings: Settings) async -> Bool {
+        let m = model(settings), c = ChatWindow(model: m) {}, w = c.make()
+        w.orderBack(nil)
+        try? await Task.sleep(for: .milliseconds(500))
+        func press(_ code: UInt16, _ s: String, _ f: NSEvent.ModifierFlags = []) {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: f, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) { w.sendEvent(e) }
+        }
+        print("first responder:", w.firstResponder.map { String(describing: type(of: $0)) } ?? "none")
+        press(0, "a"); press(36, "\r", .shift); press(11, "b")
+        try? await Task.sleep(for: .milliseconds(200))
+        print("draft:", m.draft.debugDescription)
+        w.orderOut(nil)
+        return m.draft == "a\nb"
+    }
+}

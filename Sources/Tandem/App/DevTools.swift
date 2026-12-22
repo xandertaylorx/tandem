@@ -431,6 +431,12 @@ enum DevTools {
                 }
             }
             exit(0)
+        case "--chat-shots":
+            guard let dir = value(1) else { return false }
+            Task { await ChatTest.shots(dir, app.settings); exit(0) }
+        case "--chat-test": Task { exit(await ChatTest.talk(app.settings) ? 0 : 1) }
+        case "--chat-work": Task { exit(await ChatTest.work(app.settings) ? 0 : 1) }
+        case "--chat-keys": Task { exit(await ChatTest.keys(app.settings) ? 0 : 1) }
         case "--ui-shots":
             guard let dir = value(1) else { return false }
             Task {

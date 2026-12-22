@@ -1,0 +1,498 @@
+import SwiftUI
+import TandemCore
+
+/// A reply while it arrives, and the work it does on the way. Only the view that shows it watches it, so the rest of the
+/// window is left alone.
+@MainActor
+final class LiveReply: ObservableObject {
+    struct Ask { let step: UUID; let question: String; var always: String? }
+    let id = UUID()
+    let born = Date()
+    /// Everything before the words now arriving.
+    @Published var parts: [Chat.Part] = []
+    /// What has been written out so far. Runs a little behind what has arrived, so words flow in instead of landing in lumps.
+    @Published private(set) var shown = ""
+    /// Something only the user can decide.
+    @Published private(set) var ask: Ask?
+    /// Everything is written. The drop bursts.
+    @Published var finished: Date?
+    private(set) var full = ""
+    private(set) var stopped = false
+    /// Set once the model has been given the message.
+    var asked = false
+    var changes: [Workspace.Change] = []
+    private var characters: [Character] = []
+    private var count = 0
+    private var writing: Task<Void, Never>?
+    private var decision: CheckedContinuation<Bool, Never>?
+    var command: Task<Spawn.Result, Error>?
+
+    func add(_ piece: String) {
+        full += piece
+        characters += Array(piece)
+        guard writing == nil else { return }
+        writing = Task {
+            while !Task.isCancelled, count < characters.count {
+                // Faster the further behind it is.
+                count = min(characters.count, count + max(2, (characters.count - count) / 9))
+                shown = String(characters.prefix(count))
+                try? await Task.sleep(for: .milliseconds(24))
+            }
+            writing = nil
+        }
+    }
+
+    /// Lets the last words flow out, but not for long.
+    func settle(_ limit: Double) async {
+        let end = Date().addingTimeInterval(limit)
+        while writing != nil, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+        writing?.cancel()
+        writing = nil
+        shown = full
+    }
+
+    /// The words that arrived become part of the reply, and the next ones start afresh.
+    func turn(_ new: [Chat.Part]) {
+        parts += new
+        full = ""; characters = []; count = 0; shown = ""
+    }
+
+    func change(_ step: UUID, _ edit: (inout Step) -> Void) {
+        guard let i = parts.firstIndex(where: { $0.step?.id == step }), var s = parts[i].step else { return }
+        edit(&s)
+        parts[i].step = s
+    }
+
+    func question(_ a: Ask) async -> Bool {
+        if stopped { return false }
+        change(a.step) { $0.state = .asking }
+        ask = a
+        let yes = await withCheckedContinuation { decision = $0 }
+        ask = nil
+        return yes
+    }
+
+    func decide(_ yes: Bool) { let d = decision; decision = nil; d?.resume(returning: yes) }
+
+    func stop() { stopped = true; command?.cancel(); decide(false) }
+
+    /// Development only, for pictures.
+    func preview(_ text: String, ask a: Ask? = nil) { full = text; shown = text; ask = a }
+}
+
+/// The chats, and the model behind each one that is in use.
+@MainActor
+final class ChatModel: ObservableObject {
+    private struct Session { let provider: any ModelProvider; let config: ProviderConfig; let system: String; let ready: Task<Void, Error> }
+
+    @Published private(set) var chats: [Chat] = []
+    @Published private(set) var selected: UUID?
+    @Published private(set) var live: [UUID: LiveReply] = [:]
+    /// Chats with a question waiting.
+    @Published private(set) var asking: Set<UUID> = []
+    /// The message just sent, which is the only one that pours in.
+    @Published private(set) var fresh: UUID?
+    @Published var draft = ""
+    @Published var problem: String?
+    @Published private(set) var focusRequest = 0
+    /// A folder chosen before the first message.
+    @Published private var nextFolder: String?
+    /// Goes up whenever files may have changed.
+    @Published private(set) var touched = 0
+    /// What can be put back, by the reply that changed it. Kept until Tandem quits.
+    @Published private(set) var undoable: [UUID: [Workspace.Change]] = [:]
+    let settings: Settings
+    private let store: ChatStore
+    private var sessions: [UUID: Session] = [:]
+    /// Commands the user said yes to for the whole of a chat.
+    private var allowed: [UUID: Set<String>] = [:]
+    /// Ready for a chat that has not been started, so its first answer is as quick as the rest.
+    private var spare: Session?
+    /// Whether anyone can see words flow in.
+    var visible = false
+    private static let rounds = 40
+
+    init(settings: Settings, store: ChatStore = ChatStore(folder: ChatStore.standard)) {
+        self.settings = settings
+        self.store = store
+        chats = store.load()
+    }
+
+    var chat: Chat? { chats.first { $0.id == selected } }
+    var reply: LiveReply? { selected.flatMap { live[$0] } }
+    var folder: String? { chat == nil ? nextFolder : chat?.folder }
+    var modelName: String {
+        let m = settings.model.isEmpty ? settings.defaultModelName : settings.model
+        return m.isEmpty ? settings.provider.title : ["haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"][m] ?? m
+    }
+    /// Folders used before, latest first.
+    var recentFolders: [String] {
+        var seen = Set<String>()
+        return Array(chats.sorted { $0.updated > $1.updated }.compactMap(\.folder).filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }.prefix(6))
+    }
+
+    func new() {
+        selected = nil
+        nextFolder = nil
+        fresh = nil
+        problem = nil
+        tidy()
+        focusRequest += 1
+        warm()
+    }
+
+    func select(_ id: UUID) {
+        guard id != selected else { return }
+        selected = id
+        fresh = nil
+        problem = nil
+        tidy()
+        focusRequest += 1
+    }
+
+    func rename(_ id: UUID, _ title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        change(id) { $0.title = t }
+    }
+
+    func delete(_ id: UUID) {
+        do { try store.delete(id) } catch {
+            problem = "That chat could not be deleted. \(error.localizedDescription)"
+            return
+        }
+        live[id]?.stop()
+        live[id] = nil
+        asking.remove(id)
+        drop(id)
+        chats.removeAll { $0.id == id }
+        if selected == id { new() }
+    }
+
+    /// Opens a folder by hand. Nil closes it.
+    func open(folder path: String?) {
+        problem = nil
+        do {
+            let real = try path.map { try Workspace($0).root.path }
+            if let id = selected { change(id) { $0.folder = real }; if live[id] == nil { drop(id) } } else { nextFolder = real }
+            touched += 1
+            focusRequest += 1
+        } catch { problem = error.localizedDescription }
+    }
+
+    func setEditsFreely(_ on: Bool) {
+        guard let id = selected else { nextEdits = on; objectWillChange.send(); return }
+        change(id) { $0.editsFreely = on }
+    }
+    private var nextEdits = false
+    var editsFreely: Bool { chat == nil ? nextEdits : chat?.editsFreely ?? false }
+
+    // MARK: Talking
+
+    func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, reply == nil else { return }
+        draft = ""
+        problem = nil
+        var id = selected ?? UUID()
+        if chat == nil {
+            var c = Chat()
+            c.title = Chat.title(for: text)
+            c.folder = nextFolder
+            c.editsFreely = nextEdits ? true : nil
+            nextFolder = nil
+            nextEdits = false
+            id = c.id
+            chats.insert(c, at: 0)
+            if let spare { sessions[id] = spare; self.spare = nil }
+        }
+        let message = Chat.Message(role: .user, text: text)
+        fresh = message.id
+        selected = id
+        change(id) { $0.messages.append(message); $0.updated = Date() }
+        answer(id)
+    }
+
+    /// Asks again for the last answer, from a clean start.
+    func retry() {
+        guard let id = selected, live[id] == nil, let c = chat, let last = c.messages.last else { return }
+        problem = nil
+        fresh = nil
+        if last.role == .assistant { change(id) { $0.messages.removeLast() } }
+        drop(id)
+        answer(id)
+    }
+
+    func stop() {
+        guard let id = selected, let r = live[id], !r.stopped else { return }
+        r.stop()
+        if let s = sessions[id] { Task { await s.provider.cancel() } }
+    }
+
+    /// Yes or no to what is being asked. `always` stops it from being asked again in this chat.
+    func decide(_ yes: Bool, always: Bool = false) {
+        guard let id = selected, let r = live[id], let ask = r.ask else { return }
+        if yes, always, let step = r.parts.first(where: { $0.step?.id == ask.step })?.step {
+            if step.kind == .run { allowed[id, default: []].insert(step.about) } else { change(id) { $0.editsFreely = true } }
+        }
+        r.decide(yes)
+    }
+
+    func undo(_ message: UUID) {
+        guard let changes = undoable.removeValue(forKey: message) else { return }
+        let left = Workspace.undo(changes)
+        problem = left.isEmpty ? nil : "Left as they are, because they changed since: \(left.joined(separator: ", "))."
+        if let id = selected {
+            change(id) { c in if let i = c.messages.firstIndex(where: { $0.id == message }) { c.messages[i].undone = true } }
+            drop(id)
+        }
+        touched += 1
+    }
+
+    private func answer(_ id: UUID) {
+        guard let c = chats.first(where: { $0.id == id }), let last = c.messages.last, last.role == .user else { return }
+        let r = LiveReply(), name = modelName, earlier = Array(c.messages.dropLast())
+        live[id] = r
+        Task {
+            var problem: String?
+            do { try await converse(id, r, last.text, earlier) } catch { if !r.stopped { problem = error.localizedDescription } }
+            guard live[id] === r else { return }
+            await r.settle(visible && selected == id && !r.stopped ? 1.2 : 0)
+            guard live[id] === r else { return }
+            let words = Self.words(r.full)
+            if !words.isEmpty { r.turn([Chat.Part(text: words)]) }
+            for p in r.parts { if let s = p.step, [.waiting, .running, .asking].contains(s.state) { r.change(s.id) { $0.state = .failed; $0.output = "Stopped." } } }
+            if r.parts.isEmpty, problem == nil, !r.stopped { problem = "The model sent back nothing." }
+            // What the model remembers no longer matches the chat, so next time it is told afresh.
+            if problem != nil || r.stopped { drop(id) }
+            if visible, selected == id {
+                r.finished = Date()
+                try? await Task.sleep(for: .milliseconds(420))
+                guard live[id] === r else { return }
+            }
+            live[id] = nil
+            var m = Chat.Message(role: .assistant, text: r.parts.compactMap(\.text).joined(separator: "\n\n"), model: name, problem: problem, stopped: r.stopped ? true : nil)
+            if r.parts.contains(where: { $0.step != nil }) { m.parts = r.parts }
+            if !r.changes.isEmpty { undoable[m.id] = Self.merged(r.changes) }
+            change(id) { $0.messages.append(m); $0.updated = Date() }
+            touched += 1
+            tidy()
+        }
+    }
+
+    /// The words of a reply, without the actions in it.
+    private static func words(_ s: String) -> String {
+        Deed.split(s).compactMap { if case .words(let t) = $0 { return t } else { return nil } }.joined(separator: "\n\n")
+    }
+
+    /// One change for each file: how it was at first, and how it is now.
+    private static func merged(_ all: [Workspace.Change]) -> [Workspace.Change] {
+        var out: [Workspace.Change] = []
+        for c in all { if let i = out.firstIndex(where: { $0.file == c.file }) { out[i].after = c.after } else { out.append(c) } }
+        return out.filter { $0.before != $0.after }
+    }
+
+    // MARK: Working
+
+    /// Lets the model talk, does what it asks for, tells it what happened, and goes on until it has nothing more to do.
+    private func converse(_ id: UUID, _ r: LiveReply, _ said: String, _ earlier: [Chat.Message]) async throws {
+        /// Everything since the user’s message, in case a model has to be told again.
+        var story: [String] = [], next = said, failures = 0
+        for round in 0..<Self.rounds {
+            let (session, new) = open(id)
+            try await session.ready.value
+            let forgotten = await session.provider.takeForgotten()
+            if r.stopped { return }
+            let limit = session.config.kind.isLocal ? 12_000 : 60_000
+            var whole = Chat.request(said, after: earlier, folder: place(id), limit: limit)
+            if !story.isEmpty { whole += "\n\nSince then:\n\n" + String(story.joined(separator: "\n\n").suffix(limit * 2)) + "\n\nCarry on from there." }
+            let stream = try await session.provider.stream(Turn(text: new || forgotten ? whole : next, fullText: whole))
+            r.asked = true
+            if r.stopped { await session.provider.cancel() }
+            for try await piece in stream where !r.stopped { r.add(piece) }
+            if r.stopped { return }
+            let reply = r.full, pieces = Deed.split(reply)
+            var cut = false, deeds: [(Deed, UUID)] = [], parts: [Chat.Part] = []
+            for p in pieces {
+                switch p {
+                case .words(let t): parts.append(Chat.Part(text: t))
+                case .deed(let d): let s = Step(d); deeds.append((d, s.id)); parts.append(Chat.Part(step: s))
+                case .unfinished: cut = true
+                }
+            }
+            if deeds.isEmpty, !cut { return }
+            await r.settle(visible && selected == id ? 0.6 : 0)
+            r.turn(parts)
+            story.append("You: " + reply)
+            var results: [String] = []
+            for (d, step) in deeds {
+                if r.stopped { return }
+                let before = chats.first { $0.id == id }?.folder
+                results.append(await carryOut(d, step, r, id))
+                // The rest was meant for the folder that has only now been opened.
+                if before != chats.first(where: { $0.id == id })?.folder { drop(id) }
+            }
+            if r.stopped { return }
+            if cut { results.append("One action was not complete, so it was not done. Write it again, in smaller pieces if it is long.") }
+            failures = r.parts.suffix(parts.count).contains { $0.step?.state == .done } ? 0 : failures + 1
+            if failures == 6 { throw ProviderError("It kept trying things that did not work, so it was stopped. Tell it what to do differently.") }
+            next = "What happened:\n\n" + results.joined(separator: "\n\n")
+            story.append(next)
+            if round == Self.rounds - 1 { throw ProviderError("Stopped after \(Self.rounds) rounds of work. Say “carry on” to go further.") }
+        }
+    }
+
+    private func place(_ id: UUID) -> String? {
+        chats.first { $0.id == id }?.folder.flatMap { try? Workspace($0).introduction() }
+    }
+
+    /// Does one thing, asking first where it matters. Returns what the model is told.
+    private func carryOut(_ d: Deed, _ step: UUID, _ r: LiveReply, _ id: UUID) async -> String {
+        guard let about = r.parts.first(where: { $0.step?.id == step })?.step else { return "" }
+        let what = "[\(about.kind.rawValue): \(about.about)]\n"
+        func permit(_ question: String, always: String? = nil) async -> Bool {
+            asking.insert(id)
+            defer { asking.remove(id) }
+            return await r.question(.init(step: step, question: question, always: always))
+        }
+        func refused() -> String { r.change(step) { $0.state = .denied }; return what + "The user said no. Do not try it another way. Ask what they would like instead." }
+        do {
+            if case .folder(let name, let new) = d {
+                let path = try await choose(name, new)
+                let short = NSString(string: path).abbreviatingWithTildeInPath
+                r.change(step) { $0.about = short }
+                if chats.first(where: { $0.id == id })?.folder == path { r.change(step) { $0.state = .done }; return what + "It is already open." }
+                guard await permit(new ? "Make this folder and work in it?" : "Work in this folder? Its files can then be read and sent to \(modelName).") else { return refused() }
+                if new { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+                let w = try Workspace(path)
+                change(id) { $0.folder = w.root.path; $0.editsFreely = nil }
+                r.change(step) { $0.state = .done }
+                touched += 1
+                return what + w.introduction()
+            }
+            guard let path = chats.first(where: { $0.id == id })?.folder else { throw ProviderError("No folder is open. Open one first.") }
+            let w = try Workspace(path)
+            r.change(step) { $0.state = .running }
+            switch d {
+            case .folder: return ""
+            case .list(let p):
+                let out = try await Task.detached { try w.list(p) }.value
+                r.change(step) { $0.state = .done; $0.output = out }
+                return what + out
+            case .read(let p, let a, let b):
+                if Workspace.isSecret(try w.locate(p).path), !(await permit("This file may hold passwords or keys. Send it to \(modelName)?")) { return refused() }
+                let out = try await Task.detached { try w.read(p, from: a, to: b) }.value
+                // The file is there to be opened. Keeping another copy of it with the chat helps nobody.
+                r.change(step) { $0.state = .done }
+                return what + out
+            case .search(let t, let p):
+                let out = try await Task.detached { try w.search(t, in: p) }.value
+                r.change(step) { $0.state = .done; $0.output = out }
+                return what + out
+            case .edit, .write:
+                let c = try await Task.detached { try w.plan(d) }.value
+                let diff = await Task.detached { Diff.lines(c.before.map { String(decoding: $0, as: UTF8.self) } ?? "", String(decoding: c.after, as: UTF8.self)) }.value
+                let secret = Workspace.isSecret(c.file.path)
+                r.change(step) { $0.diff = secret ? nil : diff.lines; $0.added = diff.added; $0.removed = diff.removed }
+                if secret || chats.first(where: { $0.id == id })?.editsFreely != true {
+                    guard await permit(c.before == nil ? "Make this file?" : "Make this change?", always: secret ? nil : "Yes, and stop asking about files") else { return refused() }
+                }
+                try w.apply(c)
+                r.changes.append(c)
+                r.change(step) { $0.state = .done }
+                touched += 1
+                return what + "Done."
+            case .run(let command):
+                if !Commands.isHarmless(command), allowed[id]?.contains(command) != true {
+                    guard await permit("Run this command?", always: "Yes, and don’t ask about this one again") else { return refused() }
+                }
+                r.change(step) { $0.state = .running }
+                let job = Task { try await Spawn.shell(command, in: w.root.path) { text in
+                    Task { @MainActor in r.change(step) { if $0.state == .running { $0.output = text } } }
+                } }
+                r.command = job
+                let done = try await job.value
+                r.command = nil
+                let end = r.stopped ? "Stopped." : done.timedOut ? "Stopped after 3 minutes." : done.status == 0 ? "" : "It ended with status \(done.status)."
+                let out = [done.output.trimmingCharacters(in: .newlines), end].filter { !$0.isEmpty }.joined(separator: "\n")
+                r.change(step) { $0.state = done.status == 0 && !r.stopped ? .done : .failed; $0.output = out }
+                touched += 1
+                return what + (out.isEmpty ? "Done. It wrote nothing." : out)
+            }
+        } catch {
+            r.change(step) { $0.state = .failed; $0.output = error.localizedDescription }
+            return what + "It did not work: " + error.localizedDescription
+        }
+    }
+
+    private func choose(_ name: String, _ new: Bool) async throws -> String {
+        if new {
+            let path = NSString(string: name).expandingTildeInPath, home = NSHomeDirectory() + "/"
+            guard path.hasPrefix(home), !path.contains("/../"), !path.dropFirst(home.count).hasPrefix(".") else { throw ProviderError("Give the full path of the new folder, inside the user’s home folder.") }
+            if FileManager.default.fileExists(atPath: path) { throw ProviderError("There is already something at \(name).") }
+            return path
+        }
+        let found = await Task.detached { Workspace.find(name) }.value
+        guard let first = found.first else { throw ProviderError("No folder called “\(name)” was found in the usual places. Ask the user where it is, or to choose it with the folder button.") }
+        guard found.count == 1 else { throw ProviderError("There are several. Ask the user which one they mean:\n" + found.map { NSString(string: $0).abbreviatingWithTildeInPath }.joined(separator: "\n")) }
+        return try Workspace(first).root.path
+    }
+
+    // MARK: Models
+
+    /// The connection for this chat, and whether its model has yet to hear anything in it.
+    private func open(_ id: UUID) -> (Session, Bool) {
+        var config = settings.config()
+        // Working on files is worth a little more thought than talking.
+        if chats.first(where: { $0.id == id })?.folder != nil { config.effort = "medium" }
+        let system = system
+        if let s = sessions[id], s.config == config, s.system == system { return (s, told.insert(id).inserted) }
+        drop(id)
+        let s = start(config, system)
+        sessions[id] = s
+        told.insert(id)
+        return (s, true)
+    }
+    private var told: Set<UUID> = []
+
+    private var system: String { Chat.system(instructions: settings.instructions, memory: settings.memory) }
+
+    private func start(_ config: ProviderConfig, _ system: String) -> Session {
+        let p = config.make()
+        return Session(provider: p, config: config, system: system, ready: Task { try await p.begin(system: system) })
+    }
+
+    func warm() {
+        let config = settings.config(), system = system
+        if let s = spare, s.config == config, s.system == system { return }
+        if let s = spare { Task { await s.provider.shutdown() } }
+        spare = start(config, system)
+    }
+
+    private func drop(_ id: UUID) {
+        told.remove(id)
+        if let s = sessions.removeValue(forKey: id) { Task { await s.provider.shutdown() } }
+    }
+
+    /// Only the open chat, and any still being answered, keep a model running.
+    private func tidy() { for id in sessions.keys where id != selected && live[id] == nil { drop(id) } }
+
+    /// The window was closed.
+    func rest() {
+        visible = false
+        for id in sessions.keys where live[id] == nil { drop(id) }
+        if let s = spare { Task { await s.provider.shutdown() }; spare = nil }
+    }
+
+    private func change(_ id: UUID, _ edit: (inout Chat) -> Void) {
+        guard let i = chats.firstIndex(where: { $0.id == id }) else { return }
+        edit(&chats[i])
+        do { try store.save(chats[i]) } catch { problem = "This chat could not be saved. \(error.localizedDescription)" }
+    }
+
+    /// Development only, for pictures.
+    func preview(_ all: [Chat], _ id: UUID?, live r: LiveReply? = nil, fresh f: UUID? = nil) {
+        chats = all; selected = id; live = [:]; fresh = f
+        if let id, let r { live[id] = r }
+    }
+}

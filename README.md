@@ -41,6 +41,8 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 - **Charts**: ask for figures and it plots them to scale: lines (one or several), bars, side-by-side bars, pie, scatter, funnel and progress. Say "now do it as bars" to change one that is up. Figures you do not give come from the model's memory.
 - **Diagrams**: timelines, mind maps, Venn diagrams, comparisons, tables, steps, cycles and trees, each on a card beside your work.
 - **Games**: play noughts and crosses on a grid that keeps every move in its square.
+- **Chats**: choose **Open chat window** under ⋯, or say "open chat", for a window with your saved chats and any model you have set up.
+- **Works on code**: in the same chat, name a folder and Tandem reads, searches and edits the files and runs commands there. See [Chat and code](#chat-and-code).
 - **Remembers**: standing instructions, plus anything you ask it to remember.
 - **Works without a model** for everyday things: "scroll down", "open Notes and close Safari", "click Save", "next tab", "turn it up", "search YouTube for lo-fi".
 
@@ -59,6 +61,20 @@ Tandem never sees your Claude or ChatGPT login. It runs the official program you
 For a drawing that stays in a document, ask Tandem to draw **inside the app** using its drawing tool. It asks once before drawing in a page. For a temporary sketch, ask for a screen overlay.
 
 The microphone remains available while Tandem works. Stop or double Escape ends the task and turns off listening. Under ⋯, **Show activity** reveals the last 50 action entries and counts new images and model turns for this task. Provider billing and plan usage may differ.
+
+## Chat and code
+
+![Tandem's chat window asking before it changes a file, with a terminal beside it](docs/media/chat-terminal.jpg)
+
+Say "go to my paper shop project and fix the tests", or choose a folder under the message box. It is built to work with any model Tandem supports, because the model asks for each step in plain text and the app carries it out. So far it has mostly been tested with Claude Haiku 5.5.
+
+- **Opening a folder** always asks. After that, its files are read without asking and sent to your model, except ones that look like they hold passwords or keys.
+- **Edits** show the exact lines and wait for you. You can let a chat edit without asking. **Undo** under a reply puts its files back, until you quit Tandem.
+- **Commands** wait for you too, apart from simple looks such as `ls` and `git status`. A command you approve runs with your account's full access, so it can reach outside the folder, and Undo does not cover it.
+- **⌘J** opens a terminal in the folder, with your own shell. The **Changes** tab beside it shows what differs from your last commit.
+- `AGENTS.md` or `CLAUDE.md` in the folder is read when it is opened.
+
+Chats are kept in `~/Library/Application Support/Tandem/Chats`, readable only by your account. The chat cannot yet take pictures or attachments, search the web or listen to your voice.
 
 ## Why it is quick
 
@@ -112,6 +128,7 @@ If you have a signing certificate the script uses it, and macOS remembers your p
 | --- | --- |
 | ⌃Space | Open or close Tandem (can be changed in Settings) |
 | Right ⌘ | Hold to talk from any app, and let go to send |
+| ⌘N, ⌘J | New chat, terminal (in the chat window) |
 | ⌘D | The same with the panel in front, or tap to keep listening |
 | Esc Esc | Stop |
 

@@ -7,6 +7,7 @@ public actor CodexProvider: ModelProvider {
 
     private let model: String
     private let fast: Bool
+    private let effort: String
     private var system = ""
     private var quick: String?
     private var process: LineProcess?
@@ -21,7 +22,7 @@ public actor CodexProvider: ModelProvider {
     private var sent = 0
     private var forgotten = false
 
-    public init(model: String, fast: Bool) { self.model = model; self.fast = fast }
+    public init(model: String, fast: Bool, effort: String = "low") { self.model = model; self.fast = fast; self.effort = effort }
 
     public func begin(system: String) async throws {
         if threadID != nil, sent == 0, system == self.system, process?.isRunning == true { return }
@@ -117,7 +118,7 @@ public actor CodexProvider: ModelProvider {
         running = true
         turnID = nil
         do {
-            let r = try await request("turn/start", ["threadId": threadID, "input": input, "effort": "low"])
+            let r = try await request("turn/start", ["threadId": threadID, "input": input, "effort": effort])
             if turnID == nil { turnID = (r["turn"] as? [String: Any])?["id"] as? String }
             // Cancelled while the request was in flight.
             if current == nil, running { interrupt() }

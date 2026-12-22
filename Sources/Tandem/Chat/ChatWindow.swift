@@ -1,0 +1,436 @@
+import AppKit
+import SwiftUI
+import TandemCore
+
+/// An ordinary window. Tandem only appears in the Dock while it is open.
+@MainActor
+final class ChatWindow: NSObject, NSWindowDelegate {
+    let model: ChatModel
+    let side = Side()
+    private let openSettings: () -> Void
+    private(set) var window: NSWindow?
+
+    /// Return sends. With Shift it starts a new line instead.
+    private final class Window: NSWindow {
+        override func sendEvent(_ e: NSEvent) {
+            if e.type == .keyDown, e.keyCode == 36, e.modifierFlags.contains(.shift), let t = firstResponder as? NSTextView, t.isFieldEditor, !t.hasMarkedText() {
+                t.insertNewlineIgnoringFieldEditor(nil)
+            } else { super.sendEvent(e) }
+        }
+    }
+
+    init(model: ChatModel, openSettings: @escaping () -> Void) { self.model = model; self.openSettings = openSettings }
+
+    var isOpen: Bool { window.map { $0.isVisible || $0.isMiniaturized } ?? false }
+
+    func make() -> NSWindow {
+        if let window { return window }
+        let w = Window(contentRect: NSRect(x: 0, y: 0, width: 980, height: 720),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = "Tandem"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isReleasedWhenClosed = false
+        w.contentMinSize = NSSize(width: 620, height: 440)
+        w.collectionBehavior = [.fullScreenPrimary]
+        w.delegate = self
+        let host = NSHostingView(rootView: ChatView(model: model, side: side, settings: model.settings, openSettings: openSettings))
+        host.sizingOptions = []
+        w.contentView = host
+        window = w
+        return w
+    }
+
+    func show() {
+        let first = window == nil, w = make()
+        if first { w.center(); w.setFrameAutosaveName("chat") }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        model.visible = true
+        if model.selected == nil { model.new() }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.rest()
+        NSApp.setActivationPolicy(.accessory)
+    }
+    func windowDidMiniaturize(_ notification: Notification) { model.visible = false }
+    func windowDidDeminiaturize(_ notification: Notification) { model.visible = true }
+}
+
+struct ChatView: View {
+    @ObservedObject var model: ChatModel
+    @ObservedObject var side: Side
+    let settings: Settings
+    let openSettings: () -> Void
+    @State private var sidebar = true
+    @State private var before: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        GeometryReader { g in content(g.size.width) }.ignoresSafeArea()
+    }
+
+    private func content(_ width: CGFloat) -> some View {
+        let beside = side.tab == nil ? 0 : min(max(280, side.width), width - 320)
+        // Your chats make room when there is not enough for everything.
+        let sidebar = sidebar && width - beside >= 232 + 330
+        return HStack(spacing: 0) {
+            if sidebar { Sidebar(model: model).frame(width: 232).transition(.move(edge: .leading)) }
+            VStack(spacing: 0) {
+                header(sidebar)
+                if let c = model.chat { Conversation(chat: c, model: model, live: model.reply).id(c.id) } else {
+                    Welcome(born: opened).frame(maxWidth: .infinity, maxHeight: .infinity).id(opened)
+                }
+                if let p = model.problem {
+                    Text(p).font(.system(size: 13)).foregroundStyle(Look.problem).textSelection(.enabled).padding(.horizontal, 24).padding(.bottom, 8)
+                }
+                Composer(model: model, settings: settings, busy: model.reply != nil, stopping: model.reply?.stopped ?? false, openSettings: openSettings)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.surface)
+            if side.tab != nil {
+                SideView(side: side, model: model).frame(width: beside)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Look.line).frame(width: 1).padding(.horizontal, 4).contentShape(Rectangle()).offset(x: -4)
+                            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                            .gesture(DragGesture(coordinateSpace: .global).onChanged { d in
+                                if before == nil { before = beside }
+                                side.width = (before ?? beside) - d.translation.width
+                            }.onEnded { _ in before = nil })
+                    }
+                    .transition(.move(edge: .trailing))
+            }
+        }
+        .animation(still ? nil : .spring(duration: 0.35, bounce: 0.12), value: side.tab)
+        .clipped().ignoresSafeArea().tint(Look.accent).background(Look.surface)
+        .onChange(of: model.focusRequest) { if model.chat == nil { opened = Date() } }
+    }
+    @State private var opened = Date()
+
+    private func header(_ sidebar: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { withAnimation(.spring(duration: 0.35, bounce: 0.12)) { self.sidebar.toggle() } } label: { Image(systemName: "sidebar.left").font(.system(size: 14)) }
+                .buttonStyle(RoundButton(solid: false, bare: true)).help("Show or hide your chats").accessibilityLabel("Show or hide chats")
+            Text(model.chat?.title ?? "").font(Look.words(14)).foregroundStyle(Look.quiet).lineLimit(1)
+            Spacer()
+            if !sidebar {
+                Button(action: model.new) { Image(systemName: "square.and.pencil").font(.system(size: 14)) }
+                    .buttonStyle(RoundButton(solid: false, bare: true)).help("New chat (⌘N)").accessibilityLabel("New chat")
+            }
+            if model.folder != nil {
+                Button { side.toggle(.changes) } label: { Image(systemName: "plus.forwardslash.minus").font(.system(size: 13)) }
+                    .buttonStyle(RoundButton(solid: false, bare: side.tab != .changes)).help("What has changed").accessibilityLabel("Changes")
+            }
+            Button { side.toggle(.terminal) } label: { Image(systemName: "terminal").font(.system(size: 13)) }
+                .buttonStyle(RoundButton(solid: false, bare: side.tab != .terminal)).help("Terminal (⌘J)").accessibilityLabel("Terminal")
+        }
+        .padding(.leading, sidebar ? 12 : 84).padding(.trailing, 12).frame(height: 48)
+    }
+}
+
+// MARK: Your chats
+
+private struct Sidebar: View {
+    @ObservedObject var model: ChatModel
+    @State private var search = ""
+    @State private var renaming: UUID?
+    @State private var title = ""
+    @State private var deleting: Chat?
+    @Namespace private var drop
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var found: [Chat] {
+        search.isEmpty ? model.chats : model.chats.filter { c in
+            c.title.localizedCaseInsensitiveContains(search) || c.messages.contains { $0.text.localizedCaseInsensitiveContains(search) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: model.new) {
+                Label("New chat", systemImage: "square.and.pencil").font(.system(size: 13, weight: .medium)).foregroundStyle(Look.text)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 34)
+                    .background(Look.wash, in: Capsule()).contentShape(Capsule())
+            }.buttonStyle(.plain).help("New chat (⌘N)")
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Look.quiet).accessibilityHidden(true)
+                TextField("Search chats", text: $search).textFieldStyle(.plain).font(.system(size: 13))
+            }.padding(.horizontal, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    let groups = Chat.grouped(found)
+                    if groups.isEmpty {
+                        Text(search.isEmpty ? "Your chats will be kept here, on this Mac." : "Nothing found.").font(.system(size: 12)).foregroundStyle(Look.quiet).padding(12)
+                    }
+                    ForEach(groups, id: \.name) { g in
+                        Text(g.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Look.quiet).padding(.leading, 12).padding(.top, 10).padding(.bottom, 3)
+                        ForEach(g.chats) { row($0) }
+                    }
+                }
+                .animation(still ? nil : .spring(duration: 0.38, bounce: 0.25), value: model.selected)
+            }.scrollIndicators(.never)
+        }
+        .padding(.top, 52).padding(.horizontal, 10).background(Look.side)
+        .overlay(alignment: .trailing) { Rectangle().fill(Look.line).frame(width: 1) }
+        .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $title)
+            Button("Rename") { if let renaming { model.rename(renaming, title) } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete “\(deleting?.title ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) { if let deleting { model.delete(deleting.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It can’t be brought back.") }
+    }
+
+    private func row(_ c: Chat) -> some View {
+        let on = c.id == model.selected
+        return Button { model.select(c.id) } label: {
+            HStack(spacing: 4) {
+                Text(c.title).font(.system(size: 13)).foregroundStyle(Look.text).lineLimit(1)
+                Spacer(minLength: 0)
+                if model.asking.contains(c.id), !on { Text("Asking").font(.system(size: 11)).foregroundStyle(Look.accent) }
+                else if model.live[c.id] != nil, !on { Circle().fill(Look.accent).frame(width: 6, height: 6).accessibilityLabel("Answering") }
+            }
+            .padding(.horizontal, 12).frame(height: 32)
+            .background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "on", in: drop) } }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        .contextMenu {
+            Button("Rename…") { title = c.title; renaming = c.id }
+            Button("Delete…", role: .destructive) { deleting = c }
+        }
+    }
+}
+
+// MARK: The conversation
+
+private struct Conversation: View {
+    let chat: Chat
+    let model: ChatModel
+    let live: LiveReply?
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        GeometryReader { g in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(chat.messages) { m in
+                        if m.role == .user { Said(message: m, pours: m.id == model.fresh && !still) } else {
+                            Answer(message: m, last: m.id == chat.messages.last?.id && live == nil, retry: model.retry,
+                                   undo: model.undoable[m.id].map { c in (c.count, { model.undo(m.id) }) })
+                        }
+                    }
+                    if let live { Arriving(live: live, decide: { model.decide($0, always: $1) }).id(live.id) }
+                }
+                .padding(.horizontal, 28).padding(.top, 8).padding(.bottom, 14).frame(maxWidth: 780).frame(maxWidth: .infinity)
+                .frame(minHeight: g.size.height, alignment: .top)
+                .background(Follow(sent: model.fresh))
+            }
+        }
+    }
+}
+
+private struct Said: View {
+    let message: Chat.Message
+    let pours: Bool
+    var body: some View {
+        HStack {
+            Spacer(minLength: 60)
+            if pours {
+                Clock(born: message.date, life: Pour.life, animate: true) { t in words.opacity(Wet.ramp(t, 0.12, 0.34)).background(Pour(t: t)) }
+            } else { words.background(Look.said, in: RoundedRectangle(cornerRadius: 20, style: .circular)) }
+        }
+    }
+    private var words: some View {
+        Text(message.text).font(Look.words(16)).lineSpacing(4).foregroundStyle(Look.text).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 16).padding(.vertical, 10)
+    }
+}
+
+private struct Answer: View {
+    let message: Chat.Message
+    let last: Bool
+    let retry: () -> Void
+    /// How many files it changed, and how to put them back.
+    var undo: (Int, () -> Void)?
+    @State private var over = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let parts = message.parts { Parts(parts: parts) } else if !message.text.isEmpty { Reply(text: message.text).equatable() }
+            if let p = message.problem { Text(p).font(Look.words(15)).foregroundStyle(Look.problem).textSelection(.enabled) }
+            if message.undone == true { Text("Changes undone").font(.system(size: 12)).foregroundStyle(Look.quiet) }
+            if message.stopped == true { Text("Stopped").font(.system(size: 12)).foregroundStyle(Look.quiet) }
+            HStack(spacing: 2) {
+                if !message.text.isEmpty { CopyButton(text: message.text) }
+                if last { Button(action: retry) { Label("Try again", systemImage: "arrow.clockwise") }.buttonStyle(QuietButton()) }
+                if let undo { Button(action: undo.1) { Label(undo.0 == 1 ? "Undo 1 file" : "Undo \(undo.0) files", systemImage: "arrow.uturn.backward") }.buttonStyle(QuietButton()).help("Puts the files back as they were") }
+                if let m = message.model { Text(m).font(.system(size: 12)).foregroundStyle(Look.quiet).padding(.leading, 6) }
+            }
+            .padding(.leading, -7).opacity(over || last ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).onHover { over = $0 }
+    }
+}
+
+private struct Arriving: View {
+    @ObservedObject var live: LiveReply
+    let decide: (Bool, Bool) -> Void
+    var body: some View {
+        let pieces = Deed.split(live.shown)
+        VStack(alignment: .leading, spacing: 10) {
+            Parts(parts: live.parts, ask: live.ask, decide: decide)
+            ForEach(Array(pieces.enumerated()), id: \.offset) { i, p in
+                switch p {
+                case .words(let t): Reply(text: t, arriving: live.finished == nil && i == pieces.count - 1).equatable()
+                case .deed(let d): StepRow(step: Step(d))
+                case .unfinished(let what, let about): StepRow(step: coming(what, about))
+                }
+            }
+            // Something already shows that it is busy, or it is your turn.
+            if live.ask == nil, !live.parts.contains(where: { $0.step?.state == .running }) {
+                Simmer(ending: live.finished).padding(.leading, -10).padding(.vertical, -8)
+                    .accessibilityElement().accessibilityLabel("Answering")
+            }
+        }
+    }
+
+    /// An action that is still being written, shown by its name instead of as code.
+    private func coming(_ what: String, _ about: String) -> Step {
+        switch what {
+        case "write": return Step(.write(about, ""))
+        case "edit": return Step(.edit(about, old: "", new: ""))
+        case "read": return Step(.read(about, from: nil, to: nil))
+        case "search": return Step(.search(about, in: ""))
+        case "list": return Step(.list(about))
+        case "folder": return Step(.folder(about, new: false))
+        default: return Step(.run(about))
+        }
+    }
+}
+
+private struct Parts: View {
+    let parts: [Chat.Part]
+    var ask: LiveReply.Ask?
+    var decide: (Bool, Bool) -> Void = { _, _ in }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(parts) { p in
+                if let s = p.step { StepRow(step: s, ask: ask?.step == s.id ? ask : nil, decide: decide) } else if let t = p.text { Reply(text: t).equatable() }
+            }
+        }
+    }
+}
+
+// MARK: Writing
+
+private struct Composer: View {
+    @ObservedObject var model: ChatModel
+    @ObservedObject var settings: Settings
+    let busy: Bool
+    let stopping: Bool
+    let openSettings: () -> Void
+    @FocusState private var focused: Bool
+    @State private var anchor = ScreenAnchor.Holder()
+    @State private var folderAnchor = ScreenAnchor.Holder()
+    @State private var editsAnchor = ScreenAnchor.Holder()
+    private var empty: Bool { model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Message Tandem", text: $model.draft, axis: .vertical)
+                .textFieldStyle(.plain).font(Look.words(16)).lineSpacing(3).foregroundStyle(Look.text).lineLimit(1...9).focused($focused)
+                .onSubmit { model.send(); focused = true }
+                .padding(.leading, 6).padding(.top, 4)
+            // In a narrow window the folder and the asking show as pictures alone.
+            ViewThatFits(in: .horizontal) { controls(short: false); controls(short: true) }
+        }
+        .padding(10)
+        .background(Look.raised, in: RoundedRectangle(cornerRadius: 24, style: .circular))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .circular).strokeBorder(Look.line))
+        .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
+        .frame(maxWidth: 740).padding(.horizontal, 20).padding(.bottom, 18).padding(.top, 6)
+        .onAppear { focused = true }.onChange(of: model.focusRequest) { focused = true }
+        .task(id: settings.provider) { try? await settings.loadCatalog() }
+    }
+
+    private func controls(short: Bool) -> some View {
+            HStack(spacing: short ? 2 : 8) {
+                Button { pop(folders(), folderAnchor) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder").font(.system(size: 11))
+                        if !short { Text(folderName).lineLimit(1).fixedSize() }
+                    }
+                }
+                .buttonStyle(QuietButton()).background(ScreenAnchor(holder: folderAnchor)).help("The folder to work in").accessibilityLabel("Folder: \(model.folder ?? "none")")
+                if model.folder != nil {
+                    Button { pop(edits(), editsAnchor) } label: {
+                        if short { Image(systemName: model.editsFreely ? "pencil" : "hand.raised").font(.system(size: 11)) }
+                        else { Label(model.editsFreely ? "Edits freely" : "Asks first", systemImage: "chevron.down").labelStyle(Trailing()).fixedSize() }
+                    }
+                        .buttonStyle(QuietButton()).background(ScreenAnchor(holder: editsAnchor)).help("Whether to ask before changing files").accessibilityLabel(model.editsFreely ? "Edits freely" : "Asks first")
+                }
+                Button { pop(OptionsMenu.models(settings, openSettings: openSettings), anchor) } label: { Label(model.modelName, systemImage: "chevron.down").labelStyle(Trailing()).lineLimit(1).fixedSize() }
+                    .buttonStyle(QuietButton()).background(ScreenAnchor(holder: anchor)).help("Which model answers").accessibilityLabel("Model: \(model.modelName)")
+                Spacer(minLength: 4)
+                if busy {
+                    Button(action: model.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
+                        .buttonStyle(RoundButton(solid: true)).disabled(stopping).help("Stop").accessibilityLabel("Stop")
+                } else {
+                    Button(action: model.send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
+                        .buttonStyle(RoundButton(solid: !empty)).disabled(empty).help("Send (Return)").accessibilityLabel("Send")
+                }
+            }
+    }
+
+    private var folderName: String {
+        guard let f = model.folder else { return "No folder" }
+        let name = NSString(string: f).lastPathComponent
+        return name.count > 24 ? name.prefix(11) + "…" + name.suffix(11) : name
+    }
+
+    private func pop(_ menu: NSMenu, _ under: ScreenAnchor.Holder) {
+        guard let v = under.view, let w = v.window else { return }
+        let r = w.convertToScreen(v.convert(v.bounds, to: nil))
+        menu.popUp(positioning: nil, at: NSPoint(x: r.minX, y: r.minY - 4), in: nil)
+    }
+
+    private func folders() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for f in model.recentFolders { menu.addItem(OptionsMenu.Item(NSString(string: f).abbreviatingWithTildeInPath, on: f == model.folder) { model.open(folder: f) }) }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(OptionsMenu.Item("Choose a folder…") {
+            let p = NSOpenPanel()
+            p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+            p.prompt = "Work here"
+            p.message = "Tandem can read this folder and send files from it to the model you choose."
+            if p.runModal() == .OK, let u = p.url { model.open(folder: u.path) }
+        })
+        if let f = model.folder {
+            menu.addItem(OptionsMenu.Item("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: f)]) })
+            menu.addItem(OptionsMenu.Item("Close this folder") { model.open(folder: nil) })
+        }
+        return menu
+    }
+
+    private func edits() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(OptionsMenu.Item("Ask before changing files", on: !model.editsFreely) { model.setEditsFreely(false) })
+        menu.addItem(OptionsMenu.Item("Change files without asking", on: model.editsFreely) { model.setEditsFreely(true) })
+        menu.addItem(.separator())
+        let note = NSMenuItem(title: "Commands are always asked about", action: nil, keyEquivalent: "")
+        note.isEnabled = false
+        menu.addItem(note)
+        return menu
+    }
+
+    private struct Trailing: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 5) { configuration.title; configuration.icon.font(.system(size: 9, weight: .semibold)) }
+        }
+    }
+}

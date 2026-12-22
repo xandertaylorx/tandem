@@ -77,6 +77,8 @@ public struct ProviderConfig: Equatable, Sendable {
     public var key: String
     /// Ask for the provider's priority tier where it has one.
     public var fast: Bool
+    /// How hard the model thinks, where it can be told.
+    public var effort = "low"
     public init(kind: ProviderKind, model: String, baseURL: String = "", key: String = "", fast: Bool = false) {
         self.kind = kind; self.model = model.isEmpty ? kind.defaultModel : model
         self.baseURL = baseURL.isEmpty ? kind.defaultURL : baseURL; self.key = key; self.fast = fast
@@ -84,8 +86,8 @@ public struct ProviderConfig: Equatable, Sendable {
 
     public func make() -> any ModelProvider {
         switch kind {
-        case .claudeSubscription: return ClaudeCodeProvider(model: model)
-        case .chatgptSubscription: return CodexProvider(model: model, fast: fast)
+        case .claudeSubscription: return ClaudeCodeProvider(model: model, effort: effort)
+        case .chatgptSubscription: return CodexProvider(model: model, fast: fast, effort: effort)
         default: return HTTPProvider(config: self)
         }
     }

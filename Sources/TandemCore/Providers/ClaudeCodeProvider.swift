@@ -5,6 +5,7 @@ import Foundation
 /// switched off, so it can only answer with text.
 public actor ClaudeCodeProvider: ModelProvider {
     private let model: String
+    private let effort: String
     private var system = ""
     private var process: LineProcess?
     private var reader: Task<Void, Never>?
@@ -15,7 +16,7 @@ public actor ClaudeCodeProvider: ModelProvider {
     private var sent = 0
     private var forgotten = false
 
-    public init(model: String) { self.model = model }
+    public init(model: String, effort: String = "low") { self.model = model; self.effort = effort }
 
     public func begin(system: String) async throws {
         if process?.isRunning == true, sent == 0, system == self.system { return }
@@ -38,7 +39,7 @@ public actor ClaudeCodeProvider: ModelProvider {
         }
         let p = try LineProcess(path: path, arguments: [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages",
-            "--verbose", "--model", model, "--effort", "low", "--tools", "", "--safe-mode", "--strict-mcp-config",
+            "--verbose", "--model", model, "--effort", effort, "--tools", "", "--safe-mode", "--strict-mcp-config",
             "--no-session-persistence", "--system-prompt", system,
         ], environment: ToolLocator.environment(removing: ["CLAUDE", "ANTHROPIC_"]))
         process = p

@@ -32,6 +32,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     let voice: Voice
     let settings: Settings
     var openSettings: () -> Void = {}
+    var openChat: () -> Void = {}
     private let panel: Panel
     private var snapping = false
     private var talkStarted: Date?

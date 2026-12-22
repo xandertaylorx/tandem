@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tandem: chat and code in one window</title>
+<meta name="description" content="Ask anything, or point Tandem at a folder and it reads, edits and runs things there, asking first. With a terminal on ⌘J. Free and open source.">
+<link rel="canonical" href="https://tandem.crooli.com/chat.html">
+<meta property="og:title" content="Tandem: chat and code in one window">
+<meta property="og:description" content="Ask anything, or point Tandem at a folder and it reads, edits and runs things there, asking first. With a terminal on ⌘J. Free and open source.">
+<meta property="og:image" content="https://tandem.crooli.com/og.jpg">
+<meta property="og:url" content="https://tandem.crooli.com/chat.html">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#faf9f5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 200'%3E%3Crect width='200' height='200' rx='45' fill='%23faf9f5'/%3E%3Cg transform='translate(43 43) scale(1.14)' stroke-width='15' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 7.5 74.4 22.7 37.9 37.9 22.700 74.400z' fill='%23141413' stroke='%23141413'/%3E%3Cpath d='M92.5 40.8 56 56 40.8 92.5' fill='none' stroke='%23d97757'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono&family=Host+Grotesk:wght@300..600&family=Source+Serif+4:opsz,wght@8..60,350..600&display=swap">
+<link rel="stylesheet" href="site.css?v=050">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 100 100"><g stroke-width="15" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5 74.4 22.7 37.9 37.9 22.700 74.400z" fill="currentColor" stroke="currentColor"/><path d="M92.5 40.8 56 56 40.8 92.5" fill="none" stroke="#d97757"/></g></symbol>
+</svg>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Tandem, home"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg>Tandem</a>
+    <nav aria-label="Pages"><a href="control.html">Control your Mac</a><a href="chat.html" aria-current=page>Chat and code</a><a href="./#new">What’s new</a><a href="./#models">Models</a></nav>
+    <div class="actions"><a class="pill light" href="https://github.com/xandertaylorx/tandem">GitHub</a><a class="pill" href="./#install">Install</a></div>
+  </div>
+</header>
+<main id="main">
+  <section class="hero short wrap">
+    <h1>One chat, for questions and code</h1>
+    <div class="lede"><p>Ask anything. Or name a folder, and the same chat reads the files, makes changes and runs commands there, asking you first.</p><div class="cta"><a class="pill big" href="./#install">Install Tandem</a><a class="pill big light" href="control.html">Control your Mac</a></div></div>
+  </section>
+  <div class="wrap lead"><img class="window" src="media/chat-terminal.jpg" width="2000" height="1258" alt="Tandem’s chat window. It has read two files in a small shop project and asks before changing one line. A terminal is open on the right."></div>
+  <div class="frame wrap">
+    <section class="sect">
+      <div class="head"><h2>Say where,<br>then say what</h2><p>There’s no coding mode to switch to. Tandem opens a folder when you ask, and stays inside it.</p></div>
+      <div class="three">
+        <div><h3>Name a folder</h3><p>“Go to my paper shop project.” Tandem looks for it in the usual places and asks before opening it. You can also choose one under the message box.</p></div>
+        <div><h3>Follow the work</h3><p>Each file it reads, edits and runs is one quiet line in the reply. Click a line to see the details.</p></div>
+        <div><h3>Change your mind</h3><p>Stop it at any point. “Undo” under a reply puts the files it edited back, until you quit Tandem. It can’t undo what a command did.</p></div>
+      </div>
+    </section>
+    <section class="sect">
+      <div class="head"><h2>You see it<br>before it happens</h2><p>Edits show the exact lines, and commands show in full. You can let it edit freely in one chat, but new commands still ask.</p></div>
+      <img class="window" src="media/chat-dark.jpg" width="2000" height="1258" loading="lazy" alt="A change of one line, shown in red and green, with the buttons Go ahead and Don’t, in dark mode">
+      <div class="three">
+        <div><h3>Reading</h3><p>Files in the open folder are read without asking and sent to the model you chose. Ones that look like they hold passwords or keys always ask.</p></div>
+        <div><h3>Changing</h3><p>Edits stay inside the folder. If a file changed since Tandem looked at it, it leaves the file alone.</p></div>
+        <div><h3>Running</h3><p>Simple looks, such as <code>git status</code>, just run. Anything else waits for you, and an approved command can reach outside the folder.</p></div>
+      </div>
+    </section>
+    <section class="sect">
+      <div class="head"><h2>A terminal<br>at its side</h2><p>Press ⌘J for your own shell, already in the right folder. If something goes wrong there, “Ask about this” puts it in your message.</p></div>
+      <img class="window" src="media/chat-changes.jpg" width="2000" height="1258" loading="lazy" alt="The Changes tab beside the chat, listing two changed files with their added and removed lines">
+      <div class="three">
+        <div><h3>Terminal</h3><p>Colours, editors, pagers and scrollback, with your usual shell and settings.</p></div>
+        <div><h3>Changes</h3><p>Every line that differs from your last commit, for folders that use git.</p></div>
+        <div><h3>Several chats at once</h3><p>Leave one working and start another. The sidebar shows which one needs an answer.</p></div>
+      </div>
+    </section>
+    <section class="sect">
+      <div class="head"><h2>Your model,<br>your chats</h2><p>Use a Claude or ChatGPT subscription, an API key, or a model running on your Mac. Change it halfway through and the chat carries on.</p></div>
+      <div class="three">
+        <div><h3>Kept on your Mac</h3><p>Chats are saved as files only your account can open. What you send goes to the model you chose.</p></div>
+        <div><h3>As good as the model</h3><p>A small, quick model suits small jobs. Choose a larger one for harder code.</p></div>
+        <div><h3>What it can’t do yet</h3><p>It can’t take pictures or attachments, search the web or listen to your voice in this window. For your screen and other apps, use <a class="under" href="control.html">the bar</a>.</p></div>
+      </div>
+      <p class="fine">The pictures show the real window with a made-up project. The chat is new in version 0.5, and coding has been tested mostly with Claude Haiku 5.5.</p>
+    </section>
+  </div>
+</main>
+<footer class="wrap">
+  <p>Tandem is an independent project inspired by ChatGPT’s Skydive. It isn’t affiliated with OpenAI or Anthropic.</p>
+  <nav aria-label="Project"><a href="https://github.com/xandertaylorx/tandem">GitHub</a><a href="https://github.com/xandertaylorx/tandem/issues">Report a problem</a><a href="https://github.com/xandertaylorx/tandem/blob/main/LICENSE">MIT license</a><a href="media/credits.txt">Photos</a></nav>
+</footer>
+</body>
+</html>

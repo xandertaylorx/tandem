@@ -69,6 +69,14 @@ h3{font-size:16px;font-weight:500}
 .three{display:grid;grid-template-columns:repeat(3,1fr);margin:44px calc(-1 * var(--gutter)) 0}.three.top{margin-top:0}.three p{color:var(--quiet);max-width:26em}
 .three>div{padding-inline:var(--gutter)}.three>div+div{border-left:1px solid var(--line)}
 .shots{margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.shots img{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--line)}.shots figcaption{grid-column:1/-1;font-size:14px;color:var(--quiet)}
+.window{display:block;width:100%;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 18px 50px #3a1c0014}
+.window+.window{margin-top:20px}
+.three.gap{margin-block:36px 52px}
+.under{text-decoration:underline;text-underline-offset:3px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.pair img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;object-position:top;border-radius:16px;border:1px solid var(--line);margin-bottom:18px}
+.pair h3{font-size:18px}.pair a:hover h3{text-decoration:underline;text-underline-offset:4px}.pair p{color:var(--quiet)}
+.hero.short{padding-bottom:40px}.lead{padding:0 var(--gutter) 70px}
 .group{font:400 24px/1.2 var(--serif);letter-spacing:-.015em;margin-top:60px}.group+.three{margin-top:22px}
 .fine{margin-top:32px;font-size:14px;color:var(--quiet);max-width:56em}
 .ask{height:330px;border-radius:16px}.ask .panel{top:50%;translate:-50% -50%}
@@ -91,6 +99,7 @@ footer{position:relative;display:flex;justify-content:space-between;gap:24px 60p
   .card{min-height:0}.card pre{font-size:12px}.calc{margin-top:28px}
   .code pre{padding:68px 20px 22px;font-size:13px}footer{flex-direction:column}footer nav{flex-wrap:wrap}
 }
+@media(max-width:820px){.pair{grid-template-columns:1fr}}
 @media(max-width:480px){
   :root{--gutter:12px}
   .wrap{width:calc(100% - 20px)}

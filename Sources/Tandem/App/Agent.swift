@@ -72,6 +72,7 @@ final class Agent: ObservableObject {
     private var drawingIn: String?
     private var askedModel = false
     var onHide: () -> Void = {}
+    var onChat: () -> Void = {}
     private var started = CFAbsoluteTimeGetCurrent()
 
     init(settings: Settings) {
@@ -220,6 +221,7 @@ final class Agent: ObservableObject {
         askedModel = false
         switch Aside.parse(text, asked: which) {
         case .hide: onHide(); return
+        case .chat: onChat(); return
         case .model(let name): chooseModel(name); return
         case .takeOver where settings.guide && decision == nil: takeOver(); return
         case .takeOver, nil: break

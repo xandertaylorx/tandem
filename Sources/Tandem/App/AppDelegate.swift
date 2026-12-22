@@ -3,12 +3,13 @@ import SwiftUI
 import TandemCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let settings = Settings()
     let voice = Voice()
     let journal = Journal(folder: Journal.standard)
     private(set) lazy var agent = Agent(settings: settings)
     private(set) lazy var panel = PanelController(agent: agent, voice: voice, settings: settings)
+    private(set) lazy var chat = ChatWindow(model: ChatModel(settings: settings)) { [weak self] in self?.showSettings() }
     private var item: NSStatusItem?
     private var hotKey: HotKey?
     private var hotKeyName = ""
@@ -19,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TextReader.warm()
         agent.journal = journal
         panel.openSettings = { [weak self] in self?.showSettings() }
+        panel.openChat = { [weak self] in self?.chat.show() }
+        agent.onChat = { [weak self] in self?.chat.show() }
         settings.onChange = { [weak self] in
             // Published values change just after this runs.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.settingsChanged() } }
@@ -67,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = TandemMark.menuBar
         let menu = NSMenu()
-        for (title, action, key) in [("Open Tandem", #selector(open), ""), ("New Conversation", #selector(fresh), ""),
+        for (title, action, key) in [("Open Tandem", #selector(open), ""), ("Open Chat", #selector(openChat), ""), ("New Conversation", #selector(fresh), ""),
                                      ("Settings…", #selector(preferences), ","), ("-", nil, ""),
                                      ("Quit Tandem", #selector(NSApplication.terminate(_:)), "q")] as [(String, Selector?, String)] {
             if title == "-" { menu.addItem(.separator()); continue }
@@ -85,12 +88,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             edit.addItem(NSMenuItem(title: title, action: Selector((action)), keyEquivalent: key))
         }
         editItem.submenu = edit
-        main.addItem(NSMenuItem())
+        // Shown while the chat window is open. The first one takes the name of the app.
+        func add(_ name: String, _ items: [(String, Selector, String)]) {
+            let holder = NSMenuItem(), sub = NSMenu(title: name)
+            for (title, action, key) in items {
+                let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+                if responds(to: action) { i.target = self }
+                sub.addItem(i)
+            }
+            holder.submenu = sub
+            main.addItem(holder)
+        }
+        add("Tandem", [("Settings…", #selector(preferences), ","), ("Hide Tandem", #selector(NSApplication.hide(_:)), "h"), ("Quit Tandem", #selector(quit), "q")])
+        add("Chat", [("New Chat", #selector(newChat), "n"), ("Terminal", #selector(toggleTerminal), "j")])
         main.addItem(editItem)
         NSApp.mainMenu = main
     }
 
     @objc private func open() { panel.show() }
+    @objc private func openChat() { chat.show() }
+    @objc private func newChat() { chat.model.new() }
+    @objc private func toggleTerminal() { chat.side.toggle(.terminal) }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    /// These keys belong to the chat window. Pressed in the bar, they must not quit Tandem or start a chat nobody sees.
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        [#selector(newChat), #selector(quit), #selector(toggleTerminal)].contains(i.action) ? chat.window?.isKeyWindow == true : true
+    }
+
     @objc private func fresh() { agent.newConversation(); panel.show() }
     @objc private func preferences() { showSettings() }
 
@@ -108,5 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { panel.show(); return true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if chat.isOpen { chat.show() } else { panel.show() }
+        return false
+    }
 }
