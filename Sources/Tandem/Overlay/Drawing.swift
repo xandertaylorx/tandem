@@ -242,14 +242,19 @@ struct MarkView: View {
     private var paper: RGB { night ? Palette.night : Palette.ivory }
 
     var body: some View {
-        Clock(born: mark.born, life: max(0.4, Poured.rest(time)), animate: animate && !still) { t in
-            ZStack(alignment: .topLeading) { drawing(t); words(t) }
+        // Slow movement needs few frames.
+        Clock(born: mark.born, life: mark.delay + (isStep ? InkStep.life : max(0.4, Poured.rest(time))), rate: isStep ? 30 : 60, animate: animate && !still) { t in
+            ZStack(alignment: .topLeading) { drawing(t - mark.delay); words(t - mark.delay) }
         }
         .accessibilityElement(children: .combine)
     }
 
+    private var onBoard: Bool { if case .board = place { return true }; return false }
+    /// A named shape in a diagram.
+    private var isStep: Bool { onBoard && (mark.kind == .rect || mark.kind == .oval) && !mark.text.isEmpty }
     /// How long the pen takes.
     private var time: Double {
+        if onBoard, mark.pointed || mark.step != nil { return 0.4 }
         switch mark.kind {
         case .circle, .box: return 0.8
         case .underline, .arrow: return 0.6
@@ -263,6 +268,8 @@ struct MarkView: View {
 
     @ViewBuilder private func drawing(_ t: Double) -> some View {
         switch mark.kind {
+        case .oval where isStep, .rect where isStep:
+            InkStep(rect: rect, text: mark.text, scale: mark.scale, color: mark.color, round: mark.kind == .oval, t: t, seed: seed)
         case .circle: ink(Ring(rect: rect, gap: mark.gap).path(in: .zero), t)
         case .box: ink(Path(roundedRect: rect.insetBy(dx: -6, dy: -6), cornerRadius: 9, style: .continuous), t)
         case .underline: ink(Path { p in
@@ -286,14 +293,17 @@ struct MarkView: View {
         case .note, .write: EmptyView()
         case nil:
             if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero), t) }
-            else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bend: points.count > 2 ? points[1] : nil).path(in: .zero), t) }
+            else if onBoard, mark.pointed, points.count > 1 {
+                // A bead at the end shows which way it goes.
+                Poured(path: Smooth(points: points).path(in: .zero), color: Color(night ? Palette.ivory : Palette.ink), width: mark.width, t: t, time: time, keepsBead: true)
+            } else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bend: points.count > 2 ? points[1] : nil).path(in: .zero), t) }
             else if mark.straight { ink(Path { $0.addLines(points) }, t) }
             else { ink(Smooth(points: points).path(in: .zero), t) }
         }
     }
 
     /// The same drawing always wobbles the same way.
-    private var seed: Double { Double(rect.width * 0.37 + rect.height * 0.71).truncatingRemainder(dividingBy: 6.28) }
+    private var seed: Double { Double(rect.width * 0.37 + rect.height * 0.71).truncatingRemainder(dividingBy: 6.28) + Double(mark.text.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 97 }) * 1.7 }
 
     /// A soft light edge keeps a line visible on anything dark or busy, and disappears on white.
     @ViewBuilder private func ink(_ path: Path, _ t: Double) -> some View {
@@ -301,7 +311,7 @@ struct MarkView: View {
         if inSketch {
             path.trimmedPath(from: 0, to: Wet.out(t / time, 2)).stroke(color, style: StrokeStyle(lineWidth: mark.width, lineCap: .round, lineJoin: .round))
         } else {
-            Poured(path: path, color: color, width: mark.width * (onScreen ? 4 / 3 : 1) * (mark.kind == .circle ? min(1.6, max(1, rect.height / 40)) : 1), t: t, time: time, halo: onScreen)
+            Poured(path: path, color: color, width: mark.width * (onScreen ? 4 / 3 : 1) * (mark.kind == .circle ? min(1.6, max(1, rect.height / 40)) : 1), t: t, time: time, halo: onScreen, bead: mark.step == nil)
         }
     }
 

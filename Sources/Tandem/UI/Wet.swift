@@ -66,6 +66,7 @@ struct Poured: View {
     var halo = false
     /// Stays at the end, instead of an arrowhead.
     var keepsBead = false
+    var bead = true
 
     static func rest(_ time: Double) -> Double { time + 0.25 }
 
@@ -76,7 +77,7 @@ struct Poured: View {
             guard t > 0, p > from, !box.isNull else { return }
             g.translateBy(x: -box.minX, y: -box.minY)
             let sunk = Wet.ramp(t, time, time + 0.25), r = width * (keepsBead ? 1.45 : 0.4 + 1.0 * (1 - sunk))
-            let bead = keepsBead || sunk < 1 ? drawn.currentPoint.map { Path(ellipseIn: CGRect(x: $0.x - r, y: $0.y - r, width: r * 2, height: r * 2)) } : nil
+            let bead = keepsBead || bead && sunk < 1 ? drawn.currentPoint.map { Path(ellipseIn: CGRect(x: $0.x - r, y: $0.y - r, width: r * 2, height: r * 2)) } : nil
             if halo {
                 g.drawLayer { l in
                     l.addFilter(.shadow(color: .black.opacity(0.25), radius: 2, y: 0.5))

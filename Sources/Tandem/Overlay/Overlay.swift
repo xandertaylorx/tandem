@@ -30,6 +30,8 @@ struct Mark: Identifiable, Equatable {
     var straight = false
     /// When it was first shown. It is drawn once, however often it moves or is covered and uncovered.
     var born = Date()
+    /// How long after the rest of its diagram it appears.
+    var delay = 0.0
     /// For a circle, the room between it and its neighbours.
     var gap: CGFloat?
 
@@ -527,16 +529,20 @@ final class Overlay {
         drawingBoard = true
         model.marks.removeAll { $0.sketch == b.id }
         steps = (names, kind)
+        // Step, line, step, line. A long one goes quicker, so it is never waited for.
+        let wave = min(0.2, 1.6 / Double(max(1, names.count)))
         for (i, name) in names.enumerated() {
             var m = Mark(kind: .rect, rect: .zero, text: name, color: pen)
             m.step = i
+            m.delay = 0.1 + wave * Double(i)
             m.scale = b.scale
             m.sketch = b.id
             model.marks.append(m)
         }
         for i in 0..<(kind == .cycle ? names.count : names.count - 1) {
-            var m = Mark(kind: nil, rect: .zero, color: Palette.quiet, width: 1.8)
+            var m = Mark(kind: nil, rect: .zero, color: Palette.quiet, width: kind == .tree ? 1.8 : 3.4 * b.scale)
             m.step = 100 + i
+            m.delay = 0.25 + wave * Double(i)
             m.pointed = kind != .tree
             m.sketch = b.id
             model.marks.append(m)
@@ -659,17 +665,32 @@ final class Overlay {
         put(edge, on: b)
     }
 
+    /// The way round the outside from one step of a cycle to the next, on the oval that runs through them all.
+    private static func round(from a: CGRect, to b: CGRect, about m: CGPoint, of all: [CGRect], gap: CGFloat) -> [CGPoint]? {
+        let rx = max(1, all.map { abs($0.midX - m.x) }.max() ?? 1), ry = max(1, all.map { abs($0.midY - m.y) }.max() ?? 1)
+        func polar(_ r: CGRect) -> (a: Double, r: Double) { let x = (r.midX - m.x) / rx, y = (r.midY - m.y) / ry; return (atan2(y, x), hypot(x, y)) }
+        let s = polar(a), e = polar(b)
+        var sweep = e.a - s.a
+        while sweep <= 0.01 { sweep += 2 * .pi }
+        let start = a.insetBy(dx: -2, dy: -2), end = b.insetBy(dx: -gap, dy: -gap)
+        let path = (0...60).map { i -> CGPoint in
+            let u = Double(i) / 60, at = s.a + sweep * u, r = s.r + (e.r - s.r) * u
+            return CGPoint(x: m.x + cos(at) * r * rx, y: m.y + sin(at) * r * ry)
+        }.filter { !start.contains($0) && !end.contains($0) }
+        return path.count > 5 ? path : nil
+    }
+
     private func fitSteps() {
         guard let steps, let b = model.board else { return }
         let k = b.scale, n = steps.names.count, screen = bounds(b.area)
-        let font = Words.serif(15 * k, .medium)
+        let font = Words.serif(16 * k, .semibold)
         let words = steps.names.map { Words.room($0, font, within: 190 * k).width }.max() ?? 0
         // Never narrower than the longest word, so words are not broken.
         let longest = steps.names.flatMap { $0.split(separator: " ") }.map { Words.room(String($0), font, within: 900).width }.max() ?? 0
-        let w = max(longest + 28 * k, min(210 * k, max(112 * k, words + 28 * k))), h = 46 * k
+        let w = max(longest + 36 * k, min(226 * k, max(120 * k, words + 36 * k))), h = 46 * k
         var boxes: [CGRect]
         if steps.kind == .tree {
-            let gap = 22 * k, each = max(longest + 26 * k, min(w, 130 * k)), across = n - 1 > 5 ? (n + 0) / 2 : n - 1
+            let gap = 22 * k, each = max(longest + 34 * k, min(w, 140 * k)), across = n - 1 > 5 ? (n + 0) / 2 : n - 1
             let wide = CGFloat(across) * (each + gap) - gap, rows = (n - 2) / across + 1
             fit(CGSize(width: max(wide, w), height: 52 * k * CGFloat(rows + 1) + 48 * k + 14 * k * CGFloat(rows - 1)), on: screen)
             let area = model.board!.inside
@@ -685,17 +706,17 @@ final class Overlay {
             // Wide enough for the words, without leaving the sheet.
             let area = model.board!.inside
             boxes = boxes.map { b in
-                let wide = max(b.width, min(across, longest + 26 * k)), x = min(max(b.midX - wide / 2, area.minX), area.maxX - wide)
+                let wide = max(b.width, min(across, longest + 34 * k)), x = min(max(b.midX - wide / 2, area.minX), area.maxX - wide)
                 return CGRect(x: x, y: b.minY, width: wide, height: b.height)
             }
         } else if n < 4 || n > 9 {
-            let gap = 44 * k, each = max(longest + 26 * k, min(w, 150 * k)), lines = n > 9 ? 2 : 1, line = (n + lines - 1) / lines
+            let gap = 44 * k, each = max(longest + 34 * k, min(w, 160 * k)), lines = n > 9 ? 2 : 1, line = (n + lines - 1) / lines
             fit(CGSize(width: CGFloat(line) * (each + gap) - gap, height: lines == 1 ? 56 * k : 180 * k), on: screen)
             let area = model.board!.inside
             boxes = lines == 1 ? (0..<n).map { CGRect(x: area.minX + CGFloat($0) * (each + gap), y: area.minY, width: each, height: 56 * k) } : Layout.flow(n, in: area, scale: k)
         } else {
             // A list of steps reads best going down, and takes less of the screen.
-            let gap = 24 * k
+            let gap = 28 * k
             fit(CGSize(width: w, height: CGFloat(n) * (h + gap) - gap), on: screen)
             let area = model.board!.inside
             boxes = (0..<n).map { CGRect(x: area.minX, y: area.minY + CGFloat($0) * (h + gap), width: w, height: h) }
@@ -712,14 +733,13 @@ final class Overlay {
                 continue
             }
             let a = boxes[s - 100], b = boxes[(s - 99) % n]
-            let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY), gap: 5), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY), gap: 5)
+            let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY), gap: 2), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY), gap: 6 * k)
             model.marks[i].points = [from, to]
             if steps.kind == .cycle {
-                // Bowed outwards, so the whole thing reads as going round.
-                let m = CGPoint(x: (from.x + to.x) / 2, y: (from.y + to.y) / 2), d = max(1, hypot(m.x - middle.x, m.y - middle.y)), out = hypot(from.x - to.x, from.y - to.y) * 0.2
-                model.marks[i].points = [from, CGPoint(x: m.x + (m.x - middle.x) / d * out, y: m.y + (m.y - middle.y) / d * out), to]
+                model.marks[i].points = Self.round(from: a, to: b, about: middle, of: boxes, gap: 6 * k) ?? [from, to]
             }
-            model.marks[i].rect = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
+            let all = model.marks[i].points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            model.marks[i].rect = all
         }
     }
 
@@ -760,7 +780,7 @@ final class Overlay {
         let a = snap(a), b = snap(b)
         let from = Layout.edge(of: a, towards: CGPoint(x: b.midX, y: b.midY)), to = Layout.edge(of: b, towards: CGPoint(x: a.midX, y: a.midY))
         let box = CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(from.x - to.x), height: abs(from.y - to.y))
-        var m = Mark(kind: nil, rect: box, points: [from, to], text: text, color: pen, background: paper, width: openBoard == nil ? max(2.5, width) : 1.8)
+        var m = Mark(kind: nil, rect: box, points: [from, to], text: text, color: pen, background: paper, width: openBoard == nil ? max(2.5, width) : 3.2)
         m.sketch = openBoard?.id
         m.pointed = true
         m.scale = Words.scale(bounds(box).width)
