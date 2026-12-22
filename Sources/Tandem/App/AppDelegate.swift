@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import TandemCore
 
@@ -9,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let journal = Journal(folder: Journal.standard)
     private(set) lazy var agent = Agent(settings: settings)
     private(set) lazy var panel = PanelController(agent: agent, voice: voice, settings: settings)
-    private(set) lazy var chat = ChatWindow(model: ChatModel(settings: settings)) { [weak self] in self?.showSettings() }
+    private(set) lazy var chat = ChatWindow(model: ChatModel(settings: settings), voice: voice) { [weak self] in self?.showSettings() }
     private var item: NSStatusItem?
     private var hotKey: HotKey?
     private var hotKeyName = ""
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         agent.journal = journal
         panel.openSettings = { [weak self] in self?.showSettings() }
         panel.openChat = { [weak self] in self?.chat.show() }
+        joinChat()
         agent.onChat = { [weak self] in self?.chat.show() }
         settings.onChange = { [weak self] in
             // Published values change just after this runs.
@@ -36,6 +38,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.show()
         greet()
     }
+
+    /// How the chat window and the bar work together: one is out of the way while the other is used, and the chat can hand over
+    /// anything that needs other apps.
+    private func joinChat() {
+        chat.onFront = { [weak self] in self?.panel.chat(front: $0) }
+        panel.chatTalks = { [weak self] in
+            guard let self, self.chat.isFront else { return false }
+            self.chat.model.talk(self.voice)
+            return true
+        }
+        let model = chat.model
+        model.inFront = { [weak self] in self?.chat.isFront ?? false }
+        model.onNews = { if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) } }
+        unseen = model.$unseen.sink { NSApp.dockTile.badgeLabel = $0.isEmpty ? nil : String($0.count) }
+        model.stopMac = { [weak self] in self?.agent.stop() }
+        model.onMac = { [weak self] request in
+            guard let self else { return "" }
+            guard !self.agent.running else { return "It is busy with something else, so this was not started. Ask the user to try again in a moment." }
+            // What is wanted is in the app the user was in before the chat, and its window must not be in the way.
+            self.agent.observer.target?.activate()
+            try? await Task.sleep(for: .milliseconds(250))
+            self.panel.comeBack()
+            self.agent.submit(request)
+            while self.agent.running { try? await Task.sleep(for: .milliseconds(100)) }
+            let said = self.agent.message
+            return self.agent.isError ? "It did not work: " + said : said.isEmpty ? "Done." : said
+        }
+    }
+    private var unseen: AnyCancellable?
 
     /// Once only, and gone at the first click or key.
     private func greet() {
@@ -100,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             main.addItem(holder)
         }
         add("Tandem", [("Settings…", #selector(preferences), ","), ("Hide Tandem", #selector(NSApplication.hide(_:)), "h"), ("Quit Tandem", #selector(quit), "q")])
-        add("Chat", [("New Chat", #selector(newChat), "n"), ("Terminal", #selector(toggleTerminal), "j")])
+        add("Chat", [("New Chat", #selector(newChat), "n"), ("Search Chats", #selector(searchChats), "f"), ("Attach Files…", #selector(attachFiles), "u"),
+                     ("Previous Chat", #selector(chatAbove), "{"), ("Next Chat", #selector(chatBelow), "}"), ("Export Chat…", #selector(exportChat), "e"), ("Terminal", #selector(toggleTerminal), "j")])
         main.addItem(editItem)
         NSApp.mainMenu = main
     }
@@ -108,12 +140,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func open() { panel.show() }
     @objc private func openChat() { chat.show() }
     @objc private func newChat() { chat.model.new() }
+    @objc private func searchChats() { chat.model.searchRequest += 1 }
+    @objc private func attachFiles() { chat.model.chooseFiles() }
+    @objc private func chatAbove() { chat.model.step(-1) }
+    @objc private func chatBelow() { chat.model.step(1) }
+    @objc private func exportChat() { if let c = chat.model.chat { chat.model.export(c) } }
     @objc private func toggleTerminal() { chat.side.toggle(.terminal) }
     @objc private func quit() { NSApp.terminate(nil) }
 
     /// These keys belong to the chat window. Pressed in the bar, they must not quit Tandem or start a chat nobody sees.
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
-        [#selector(newChat), #selector(quit), #selector(toggleTerminal)].contains(i.action) ? chat.window?.isKeyWindow == true : true
+        [#selector(newChat), #selector(quit), #selector(toggleTerminal), #selector(searchChats), #selector(attachFiles), #selector(chatAbove), #selector(chatBelow), #selector(exportChat)].contains(i.action) ? chat.window?.isKeyWindow == true : true
     }
 
     @objc private func fresh() { agent.newConversation(); panel.show() }

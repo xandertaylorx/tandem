@@ -17,6 +17,8 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
         public var parts: [Part]?
         /// The user put the files back.
         public var undone: Bool?
+        /// Pictures and documents that came with it.
+        public var files: [Attachment]?
         public init(role: Role, text: String, model: String? = nil, problem: String? = nil, stopped: Bool? = nil) {
             self.role = role; self.text = text; self.model = model; self.problem = problem; self.stopped = stopped
         }
@@ -37,6 +39,10 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
     /// Files in it may be changed without asking each time. Commands are still asked about.
     public var editsFreely: Bool?
     public var updated = Date()
+    /// Kept at the top of the list.
+    public var pinned: Bool?
+    /// Written while it was still answering, and sent one after another.
+    public var waiting: [Message]?
     public var messages: [Message] = []
     public init() {}
 
@@ -75,20 +81,21 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
         }.joined(separator: "\n") + after
     }
 
-    public static func system(instructions: String, memory: [String], web: String? = nil, now: Date = Date()) -> String {
+    public static func system(instructions: String, memory: [String], web: String? = nil, mac: Bool = false, now: Date = Date()) -> String {
         let day = DateFormatter()
         day.locale = Locale(identifier: "en_US_POSIX")
         day.dateFormat = "EEEE d MMMM yyyy"
+        let blind = web == nil ? "You cannot see the screen or browse the web from here" : "You cannot see the screen from here"
+        let reach = mac ? blind + ", so never say you did." : blind + ", or use other apps, so never say you did. For that, tell the user to ask Tandem’s bar at the top of the screen."
         var out = """
         You are the chat in Tandem, a Mac app. Talk like a clever friend: warm, direct, and as short as the question allows.
         Write in Markdown when it helps: lists, tables, and fenced code with its language. No headings on short answers.
-        You cannot see the screen\(web == nil ? ", browse the web" : "") or use other apps from here, so never say you did. \
-        For that, tell the user to ask Tandem’s bar at the top of the screen.
+        \(reach)
         Today is \(day.string(from: now)).
 
         \(Prompt.drawing)
         \(web.map { "\n" + $0 + "\n" } ?? "")
-        \(Deed.guide)
+        \(mac ? Deed.mac + "\n\n" : "")\(Deed.guide)
         """
         let own = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         if !own.isEmpty { out += "\n\nWhat the user asks of you:\n" + own }
@@ -96,11 +103,23 @@ public struct Chat: Codable, Identifiable, Equatable, Sendable {
         return out
     }
 
+    /// The whole chat, to keep or to give to somebody.
+    public var markdown: String {
+        "# \(title)\n\n" + messages.map { m in
+            let who = m.role == .user ? "You" : m.model.map { "Tandem (\($0))" } ?? "Tandem"
+            let files = (m.files ?? []).map { "*Attached: \($0.name)*" }
+            let done = (m.parts ?? []).compactMap(\.step).map { "- \($0.kind.rawValue): `\($0.about.replacingOccurrences(of: "\n", with: " "))`\($0.state == .done ? "" : " (\($0.state.rawValue))")" }
+            return (["**\(who)**"] + files + (done.isEmpty ? [] : [done.joined(separator: "\n")]) + [m.text]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }.joined(separator: "\n\n---\n\n") + "\n"
+    }
+
     /// Chats under the day they were last used, newest first.
     public static func grouped(_ chats: [Chat], now: Date = Date(), calendar: Calendar = .current) -> [(name: String, chats: [Chat])] {
         let today = calendar.startOfDay(for: now)
         var out: [(name: String, chats: [Chat])] = []
-        for chat in chats.sorted(by: { $0.updated > $1.updated }) {
+        let pinned = chats.filter { $0.pinned == true }.sorted { $0.updated > $1.updated }
+        if !pinned.isEmpty { out.append(("Pinned", pinned)) }
+        for chat in chats.filter({ $0.pinned != true }).sorted(by: { $0.updated > $1.updated }) {
             let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: chat.updated), to: today).day ?? 0
             let name = days <= 0 ? "Today" : days == 1 ? "Yesterday" : days < 7 ? "This week" : "Earlier"
             if out.last?.name == name { out[out.count - 1].chats.append(chat) } else { out.append((name, [chat])) }

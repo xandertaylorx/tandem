@@ -21,6 +21,11 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     private var hovering = false
     /// Brought up by the talk key, so it leaves again afterwards.
     private var summoned = false
+    /// The chat window is what is being used, so the panel keeps out of its way until it is left.
+    private var chatFront = false
+    private var lent = false
+    /// Takes down what is said, if the chat is where it should go.
+    var chatTalks: () -> Bool = { false }
     private var spoke = false
     /// When something said was last taken.
     @Published private(set) var taken: Date?
@@ -87,7 +92,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         voice.$partial.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] words in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard self.settings.showsWords, self.compact, self.voice.listening, !words.isEmpty, let f = self.agent.overlay.panelFrame() else { return self.agent.overlay.lift() }
+                guard self.settings.showsWords, self.compact, self.voice.listening, !self.voice.forChat, !words.isEmpty, let f = self.agent.overlay.panelFrame() else { return self.agent.overlay.lift() }
                 self.agent.overlay.hear(words, beside: f, leftwards: self.settings.corner == "right")
             }
         }.store(in: &watching)
@@ -119,7 +124,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
             MainActor.assumeIsolated { self?.endTalk(e); self?.talkAnywhere(e) }
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            MainActor.assumeIsolated { self?.handle(e) ?? false } ? nil : e
+            MainActor.assumeIsolated { self?.talkAnywhere(e); return self?.handle(e) ?? false } ? nil : e
         }
     }
 
@@ -136,7 +141,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         // The panel stays as it is under an open menu.
         guard !menuOpen else { return }
         rest(after: 5)
-        if voice.listening || (agent.running && spoke) {
+        if (voice.listening && !voice.forChat) || (agent.running && spoke) {
             tucked = false
             if draft.isEmpty {
                 if !compact { agent.dismiss() }
@@ -167,14 +172,41 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     /// Tucks the panel away after a while, if nothing is happening in it by then.
     private func rest(after seconds: Double) {
         resting?.cancel()
-        guard settings.tucks, !tucked else { return }
+        guard chatFront || (settings.tucks && !tucked) else { return }
         resting = Task {
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, idle else { return }
+            guard !Task.isCancelled else { return }
+            if chatFront { lend(); return }
+            guard idle else { return }
             _ = releaseKeyboard()
             tucked = true
         }
     }
+
+    func chat(front: Bool) {
+        chatFront = front
+        if front { lend() } else if lent { comeBack(tucked: settings.tucks) }
+    }
+
+    private func lend() {
+        guard panel.isVisible, !panel.isKeyWindow, !compact, !menuOpen, draft.isEmpty, !agent.running, agent.approval == nil, !agent.inPanel else { return }
+        lent = true
+        panel.orderOut(nil)
+    }
+
+    /// Shows the panel again without taking the keyboard.
+    func comeBack(tucked away: Bool = false) {
+        lent = false
+        tucked = away
+        guard !panel.isVisible else { return }
+        place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+        compact = false
+        panel.orderFrontRegardless()
+        rest(after: 5)
+    }
+
+    /// Development only.
+    var shown: String { !panel.isVisible ? "away" : tucked ? "handle" : "bar" }
 
     /// Reaching for the handle brings the panel back; leaving it again puts it away.
     func hover(_ inside: Bool) {
@@ -215,6 +247,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
             try? await Task.sleep(for: .milliseconds(wait))
             guard !Task.isCancelled, !voice.listening else { return }
             talkingAnywhere = true
+            if chatTalks() { return }
             if !panel.isVisible {
                 summoned = true
                 tucked = false
@@ -298,6 +331,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         if !panel.isVisible { place(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main) }
         panel.makeKeyAndOrderFront(nil)
         summoned = false
+        lent = false
         settling?.cancel()
         compact = false
         tucked = false
@@ -310,6 +344,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     func hide() {
         talkStarted = nil
         summoned = false
+        lent = false
         spoke = false
         agent.stop()
         agent.overlay.hush()

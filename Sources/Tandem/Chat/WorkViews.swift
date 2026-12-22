@@ -26,11 +26,12 @@ extension Step {
         case .run: return "terminal"
         case .web: return "globe"
         case .page: return "doc.richtext"
+        case .mac: return "cursorarrow"
         }
     }
     /// Said without the parts nobody reads.
     var said: String { kind == .page && state != .asking ? Web.plain(about) : about.replacingOccurrences(of: "\n", with: " ") }
-    var isCode: Bool { kind != .web }
+    var isCode: Bool { kind != .web && kind != .mac }
     var verb: String {
         let now = [.waiting, .asking, .running].contains(state)
         switch kind {
@@ -42,6 +43,7 @@ extension Step {
         case .write: return state == .done ? "Wrote" : state == .denied ? "Did not write" : "Write"
         case .run: return state == .running ? "Running" : state == .denied ? "Did not run" : now ? "Run" : "Ran"
         case .web: return now ? "Searching the web for" : state == .done ? "Searched the web for" : "Tried to search for"
+        case .mac: return state == .denied ? "Did not do" : now ? state == .running ? "Doing" : "Do" : "Handed to your Mac:"
         case .page: return state == .asking ? "Open" : now ? "Reading" : state == .denied ? "Did not open" : state == .done ? "Read" : "Could not read"
         }
     }
@@ -57,7 +59,7 @@ struct StepRow: View {
     @State private var open: Bool?
     private var hasMore: Bool { step.diff?.isEmpty == false || step.output?.isEmpty == false || step.kind == .web && step.links?.isEmpty == false }
     /// Changes and trouble show themselves. The rest waits to be asked for.
-    private var opened: Bool { open ?? (ask != nil || step.state == .running || (step.diff?.count ?? 99) <= 16 || (step.state == .failed && [.run, .web, .page].contains(step.kind))) }
+    private var opened: Bool { open ?? (ask != nil || step.state == .running || (step.diff?.count ?? 99) <= 16 || (step.state == .failed && [.run, .web, .page, .mac].contains(step.kind))) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -109,7 +111,7 @@ struct StepRow: View {
 
     private func question(_ a: LiveReply.Ask) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if step.kind == .run || step.kind == .page, step.about.count > 60 || step.about.contains("\n") {
+            if [.run, .page, .mac].contains(step.kind), step.about.count > 60 || step.about.contains("\n") {
                 // Nothing may be agreed to that cannot be read whole.
                 Text(step.about).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(Boxed())

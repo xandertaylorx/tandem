@@ -15,6 +15,10 @@ final class WebTests: XCTestCase {
         XCTAssertEqual(Deed.withoutGuesses(all), [.words("I’ll look."), .deed(.web("x")), .deed(.web("y"))])
         XCTAssertEqual(Deed.withoutGuesses([.words("a"), .deed(.run("ls")), .words("b")]).count, 3)
         XCTAssertEqual(Web.withoutInvented("A [B](https://www.b.com/x?a=1) and [C](https://c.com).", known: ["http://b.com/x"]), "A [B](https://www.b.com/x?a=1) and C.")
+        let swift = "See [Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))."
+        XCTAssertEqual(Web.withoutInvented(swift, known: ["https://en.wikipedia.org/wiki/Swift_(programming_language)"]), swift)
+        XCTAssertEqual(Web.withoutInvented(swift, known: []), "See Swift.")
+        XCTAssertEqual(Web.cited(in: swift).map(\.url), ["https://en.wikipedia.org/wiki/Swift_(programming_language)"])
         XCTAssertEqual(Web.untracked("https://a.com/x?trk=1&id=2&utm_source=y"), "https://a.com/x?id=2")
         XCTAssertEqual(Web.untracked("https://a.com/x?trk=1"), "https://a.com/x")
     }

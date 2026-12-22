@@ -12,6 +12,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var level: Float = 0
     @Published var problem: String?
     var onUtterance: ((Heard) -> Void)?
+    /// What is said goes into a message in the chat, and nothing in it is taken as a command.
+    @Published private(set) var forChat = false
+    private var writes: ((String) -> Void)?
     /// Names worth knowing about right now, such as the ones on the screen.
     var names: @MainActor () async -> [String] = { [] }
     var onCorrection: (() -> Void)?
@@ -60,6 +63,15 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     override init() { super.init(); synth.delegate = self }
 
     func toggle() { if listening || starting { stop() } else { Task { await start() } } }
+
+    /// Takes down everything said until `release`, telling of it as it goes.
+    func dictate(_ words: @escaping (String) -> Void) async {
+        if listening || starting { stop() }
+        writes = words
+        forChat = true
+        await start(pushToTalk: true)
+        if !listening { forChat = false; writes = nil }
+    }
 
     func start(pushToTalk: Bool = false) async {
         guard !listening, !starting else { return }
@@ -184,6 +196,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func heard(_ text: String) {
         partial = text
         pause?.cancel()
+        if forChat { if !releasePending { writes?(text) }; return }
         let normalized = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
         if ["actually", "wait", "hold on", "no", "pause", "instead", "stop"].contains(normalized) ||
            ["actually ", "wait ", "no, ", "instead "].contains(where: { normalized.hasPrefix($0) }) {
@@ -263,8 +276,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             var h = await done?.finish() ?? Heard()
             guard !Task.isCancelled, session == mine, listening else { return }
             if h.text.isEmpty { h.text = partial } else if !before.isEmpty { h.text = before + " " + h.text }
+            let writes = forChat ? writes : nil
             stop()
-            if !h.text.isEmpty { onUtterance?(h) }
+            if !h.text.isEmpty { if let writes { writes(h.text) } else { onUtterance?(h) } }
         }
     }
 
@@ -276,6 +290,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         releasePending = false
         held = false
         heldWords = ""
+        defer { forChat = false; writes = nil }
         guard listening else { return }
         listening = false
         round += 1

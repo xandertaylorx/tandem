@@ -218,9 +218,12 @@ public enum Web {
         return c.string ?? url
     }
 
+    /// A link in a reply. Its address may have brackets of its own, as many in Wikipedia do.
+    private static let link = #"\[([^\]\n]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)"#
+
     /// Links to pages that never came back are left as words, because the model made the address up.
     public static func withoutInvented(_ reply: String, known: [String]) -> String {
-        guard let r = try? NSRegularExpression(pattern: #"\[([^\]\n]+)\]\((https?://[^)\s]+)\)"#) else { return reply }
+        guard let r = try? NSRegularExpression(pattern: link) else { return reply }
         var out = reply
         for m in r.matches(in: reply, range: NSRange(reply.startIndex..., in: reply)).reversed() {
             guard let whole = Range(m.range, in: reply), let t = Range(m.range(at: 1), in: reply), let u = Range(m.range(at: 2), in: reply) else { continue }
@@ -237,7 +240,7 @@ public enum Web {
 
     /// Web pages named in a reply, in the order they come.
     public static func cited(in reply: String) -> [Link] {
-        guard let r = try? NSRegularExpression(pattern: #"\[([^\]\n]+)\]\((https?://[^)\s]+)\)"#) else { return [] }
+        guard let r = try? NSRegularExpression(pattern: link) else { return [] }
         var seen = Set<String>()
         return r.matches(in: reply, range: NSRange(reply.startIndex..., in: reply)).compactMap { m -> Link? in
             guard let t = Range(m.range(at: 1), in: reply), let u = Range(m.range(at: 2), in: reply) else { return nil }

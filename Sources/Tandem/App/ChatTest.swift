@@ -98,7 +98,7 @@ enum ChatTest {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where only == nil || only == look {
             NSApp.appearance = NSAppearance(named: name)
-            let m = model(settings), c = ChatWindow(model: m, openSettings: {}), w = c.make()
+            let m = model(settings), c = ChatWindow(model: m, voice: Voice(), openSettings: {}), w = c.make()
             w.appearance = NSAppearance(named: name)
             @MainActor func save(_ file: String) {
                 guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
@@ -145,6 +145,29 @@ enum ChatTest {
             }
             var asking = news(false)
             asking.messages.removeLast()
+            let r2 = LiveReply()
+            var busy = bread
+            busy.messages.append(.init(role: .user, text: "Which flour should I buy first?"))
+            busy.waiting = [.init(role: .user, text: "Then give me a shopping list for two loaves"), .init(role: .user, text: "And how long does a starter keep in the fridge?")]
+            m.preview([busy] + others, busy.id, live: r2)
+            r2.preview("Strong white bread flour. It has more **protein**, so the dough holds its shape.")
+            m.draft = "What about rye"
+            try? await Task.sleep(for: .milliseconds(700)); save("queue")
+            let full = w.frame.size
+            w.setContentSize(NSSize(width: 620, height: 440))
+            try? await Task.sleep(for: .milliseconds(400)); save("queue-small")
+            w.setContentSize(full)
+            busy.waiting?.removeLast()
+            m.preview([busy] + others, busy.id)
+            try? await Task.sleep(for: .milliseconds(500)); save("queue-held")
+            var shown = made("Hang these two", 0, [.init(role: .user, text: "Which of these goes better with a green wall?"), .init(role: .assistant, text: "The red one. Red and green sit opposite each other, so it will stand out.", model: "Haiku")])
+            let pic = Attachment(name: "Red.png", kind: .picture), doc = Attachment(name: "Room sizes.pdf", kind: .words)
+            if let d = Attachment.picture(circle()) { try? m.store.keep(pic, d) }
+            shown.messages[0].files = [pic, doc]
+            shown.pinned = true
+            m.preview([shown] + others, shown.id)
+            m.edit(shown.messages[0].id)
+            try? await Task.sleep(for: .milliseconds(700)); save("files")
             let looking = LiveReply()
             looking.parts = [Chat.Part(text: "I’ll check both.")] + ["tides at Whitby today", "Whitby harbour weather"].map { q in var s = Step(.web(q)); s.state = .running; return Chat.Part(step: s) }
             m.preview([asking] + others, asking.id, live: looking)
@@ -336,6 +359,136 @@ enum ChatTest {
         }
         for (i, t, ok) in results { print("\(ok ? "ok  " : "FAIL") \(asks[i].0)\n\(t)\n") }
         return results.allSatisfy { $0.2 }
+    }
+
+    private static func wait(_ limit: Double = 40, _ until: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(limit)
+        while !until(), Date() < end { try? await Task.sleep(for: .milliseconds(30)) }
+        return until()
+    }
+
+    /// A red circle on white, to be recognised.
+    private static func circle() -> NSImage {
+        NSImage(size: NSSize(width: 300, height: 300), flipped: false) { r in
+            NSColor.white.setFill(); r.fill()
+            NSColor.red.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 60, dy: 60)).fill()
+            return true
+        }
+    }
+
+    /// Waiting messages, writing again, files, and handing over to the Mac, with a real model.
+    static func more(_ settings: Settings) async -> Bool {
+        var good = true
+        func check(_ name: String, _ ok: Bool, _ detail: String = "") { good = good && ok; print((ok ? "ok   " : "FAIL ") + name + (ok || detail.isEmpty ? "" : ": " + detail)) }
+        func say(_ m: ChatModel, _ t: String) { m.draft = t; m.send() }
+        let a = Task { @MainActor in
+            let m = model(settings); m.new()
+            say(m, "Reply with only the word one."); say(m, "Reply with only the word two."); say(m, "Reply with only the word three.")
+            check("two wait", m.chat?.waiting?.count == 2 && m.draft.isEmpty)
+            _ = await wait { m.reply == nil && m.chat?.waiting == nil }
+            let said = m.chat?.messages.map { $0.text.lowercased() } ?? []
+            check("they go in order", said.count == 6 && said[1].contains("one") && said[3].contains("two") && said[5].contains("three"), "\(said)")
+            say(m, "Write 300 words about the sea."); say(m, "Reply with only the word four."); say(m, "Reply with only the word five.")
+            _ = await wait { m.reply?.full.isEmpty == false }
+            m.stop()
+            _ = await wait { m.reply == nil }
+            try? await Task.sleep(for: .milliseconds(300))
+            check("stopping holds them", m.reply == nil && m.chat?.waiting?.count == 2)
+            if let last = m.chat?.waiting?.last { m.sendNow(last.id) }
+            _ = await wait { m.reply == nil && m.chat?.waiting == nil }
+            let end = m.chat?.messages.suffix(4).map { $0.text.lowercased() } ?? []
+            check("send now goes first, then the rest", end.count == 4 && end[1].contains("five") && end[3].contains("four"), "\(end)")
+            say(m, "Write 300 words about hills."); say(m, "Reply with only the word six.")
+            _ = await wait { m.reply?.full.isEmpty == false }
+            if let w = m.chat?.waiting?.first { m.sendNow(w.id) }
+            _ = await wait { m.reply == nil && m.chat?.waiting == nil }
+            check("send now interrupts", m.chat?.messages.last?.text.lowercased().contains("six") == true && m.chat?.messages.dropLast(2).last?.stopped == true)
+            m.rest()
+        }
+        let b = Task { @MainActor in
+            let m = model(settings); m.new()
+            say(m, "My cat is called Biscuit. Reply OK.")
+            _ = await wait { m.reply == nil }
+            say(m, "What is my cat called? One word.")
+            _ = await wait { m.reply == nil }
+            m.draft = "half a thought"
+            let id = m.selected
+            m.new()
+            check("each chat keeps its draft", m.draft.isEmpty)
+            if let id { m.select(id) }
+            check("and gives it back", m.draft == "half a thought")
+            if let first = m.chat?.messages.first { m.edit(first.id) }
+            check("a message can be written again", m.draft.contains("Biscuit") && m.editing != nil)
+            say(m, "My cat is called Pickle. Reply OK.")
+            _ = await wait { m.reply == nil }
+            check("it replaces what came after", m.chat?.messages.count == 2)
+            say(m, "What is my cat called? One word.")
+            _ = await wait { m.reply == nil }
+            check("and the old one is forgotten", m.chat?.messages.last?.text.contains("Pickle") == true, m.chat?.messages.last?.text ?? "")
+            m.rest()
+        }
+        let c = Task { @MainActor in
+            let m = model(settings); m.new()
+            let csv = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-stock.csv")
+            try? Data("item,left\nlamps,17\nrugs,4".utf8).write(to: csv)
+            m.attach([csv])
+            m.attach(picture: circle().tiffRepresentation ?? Data())
+            _ = await wait(5) { m.files.count == 2 }
+            check("files are attached", m.files.count == 2, m.problem ?? "")
+            say(m, "Two short answers: how many lamps are left, and what shape and colour is in the picture?")
+            _ = await wait { m.reply == nil }
+            let t = m.chat?.messages.last?.text.lowercased() ?? ""
+            check("the model sees both", t.contains("17") && t.contains("red") && t.contains("circle"), t + (m.chat?.messages.last?.problem ?? ""))
+            // Another model joins later and still has to see them.
+            let id = m.selected
+            m.new()
+            if let id { m.select(id) }
+            say(m, "What colour was the shape in the picture, and how many rugs are left?")
+            _ = await wait { m.reply == nil }
+            let u = m.chat?.messages.last?.text.lowercased() ?? ""
+            check("and still does later", u.contains("red") && (u.contains("4") || u.contains("four")), u)
+            if let id { m.delete(id) }
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: m.store.folder.appendingPathComponent("Files").path)) ?? []
+            check("deleting takes the files along", left.isEmpty)
+            m.rest()
+        }
+        let d = Task { @MainActor in
+            let m = model(settings)
+            var asked = ""
+            m.onMac = { asked = $0; return "Opened Calculator." }
+            m.new()
+            say(m, "Open the Calculator app for me")
+            _ = await wait { m.reply?.ask != nil || m.reply == nil }
+            check("asks before using the Mac", m.reply?.ask != nil && asked.isEmpty, m.chat?.messages.last?.text ?? "")
+            m.decide(true)
+            _ = await wait { m.reply == nil }
+            check("hands it over", asked.lowercased().contains("calculator"), asked)
+            say(m, "What is a calculator, in one sentence?")
+            _ = await wait { m.reply?.ask != nil || m.reply == nil }
+            check("and only when asked to", m.reply == nil)
+            m.rest()
+        }
+        for t in [a, b, c, d] { await t.value }
+        return good
+    }
+
+    /// Whether the bar gives way to the chat window and comes back. Never takes the keyboard.
+    static func bar(_ panel: PanelController) async -> Bool {
+        var good = true
+        func check(_ name: String, _ want: String) { let ok = panel.shown == want; good = good && ok; print((ok ? "ok   " : "FAIL ") + name + ": " + panel.shown) }
+        let tucks = panel.settings.tucks
+        panel.settings.tucks = true
+        panel.comeBack()
+        check("starts out", "bar")
+        panel.chat(front: true); check("chat in front", "away")
+        panel.chat(front: false); check("another app in front", "handle")
+        panel.chat(front: true); check("chat again", "away")
+        panel.comeBack(); check("a job from the chat", "bar")
+        panel.chat(front: true); check("and back to the chat", "away")
+        panel.comeBack(tucked: true); panel.comeBack(); check("a job while it is a handle", "bar")
+        panel.hide(); panel.chat(front: true); panel.chat(front: false); check("closed by the user stays closed", "away")
+        panel.settings.tucks = tucks
+        return good
     }
 
     /// Asks things that need looking up and things that do not, all at once.

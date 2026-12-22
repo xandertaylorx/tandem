@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import TandemCore
 
@@ -70,5 +71,48 @@ final class ChatTests: XCTestCase {
             let verb = String(line.prefix { $0 != " " })
             if Figure.verbs.contains(verb) || ["flow", "cycle", "tree", "chart"].contains(verb) { XCTAssertNotNil(CommandParser.parse(line.components(separatedBy: "   ")[0]), String(line)) }
         }
+    }
+}
+
+final class AttachmentTests: XCTestCase {
+    private func store() -> ChatStore { ChatStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("tandem-files-\(UUID().uuidString)")) }
+
+    func testDocumentsAndPictures() throws {
+        let s = store(), here = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-read-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: here); try? FileManager.default.removeItem(at: s.folder) }
+        let note = here.appendingPathComponent("list.csv"), picture = here.appendingPathComponent("a.png"), blob = here.appendingPathComponent("x.bin")
+        try Data("a,b\n1,2".utf8).write(to: note)
+        try Data([1, 0, 2, 0]).write(to: blob)
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3_000, pixelsHigh: 1_000, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: picture)
+        var m = Chat.Message(role: .user, text: "Look")
+        m.files = try [note, picture].map { u in let (a, d) = try Attachment.read(u); try s.keep(a, d); return a }
+        XCTAssertEqual(m.files?.map(\.kind), [.words, .picture])
+        XCTAssertThrowsError(try Attachment.read(blob))
+        let whole = s.whole(m)
+        XCTAssertTrue(whole.text.hasPrefix("Look")); XCTAssertTrue(whole.text.contains("list.csv")); XCTAssertTrue(whole.text.contains("a,b\n1,2"))
+        XCTAssertEqual(NSBitmapImageRep(data: try XCTUnwrap(whole.pictures.first))?.pixelsWide, 1_568)
+        m.files?.forEach(s.forget)
+        XCTAssertTrue(s.whole(m).text.contains("no longer there"))
+        XCTAssertTrue(Attachment.clipped(String(repeating: "a", count: 70_000)).count < 60_100)
+    }
+
+    func testOlderChatsStillOpenAndNewOnesKeepTheirQueue() throws {
+        let old = #"{"id":"6F1B1C52-0C0E-4B0E-9E57-0B8C7B1D7F11","title":"Old","updated":0,"messages":[{"id":"6F1B1C52-0C0E-4B0E-9E57-0B8C7B1D7F12","role":"user","text":"Hi","date":0}]}"#
+        var c = try JSONDecoder().decode(Chat.self, from: Data(old.utf8))
+        XCTAssertNil(c.waiting)
+        c.waiting = [.init(role: .user, text: "next")]
+        c.pinned = true
+        XCTAssertEqual(try JSONDecoder().decode(Chat.self, from: JSONEncoder().encode(c)), c)
+        var newer = Chat(); newer.title = "New"; newer.updated = Date()
+        XCTAssertEqual(Chat.grouped([newer, c]).map(\.name), ["Pinned", "Today"])
+        XCTAssertTrue(c.markdown.contains("# Old")); XCTAssertTrue(c.markdown.contains("**You**\n\nHi"))
+    }
+
+    func testHandingOver() {
+        XCTAssertEqual(Deed.split("On it.\n<do-mac>Open Notes</do-mac>"), [.words("On it."), .deed(.mac("Open Notes"))])
+        XCTAssertTrue(Chat.system(instructions: "", memory: [], mac: true).contains("<do-mac>"))
+        XCTAssertFalse(Chat.system(instructions: "", memory: []).contains("<do-mac>"))
     }
 }

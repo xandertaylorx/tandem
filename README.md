@@ -68,6 +68,16 @@ Ask for a chart, a diagram or a picture and it appears in the reply. The chat an
 
 ![A budget as a pie chart and then as bars, inside a chat](docs/media/chat-chart.jpg)
 
+**You don't have to wait.** Send the next message while an answer is still being written. It waits above the message box, where you can edit it, remove it or send it now. After a stop or a problem, waiting messages are held until you send them.
+
+![Two messages waiting while an answer is written](docs/media/chat-queue.jpg)
+
+- **Pictures and files:** drop, paste or choose them (⌘U). Pictures are made smaller, and PDFs, Word files, code and other text are sent as words, up to 60,000 characters each. They go to your model, which must be able to see pictures.
+- **Voice:** click the microphone, or hold your talk key while the chat is in front. The words go in the message box and are not sent until you send them.
+- **Editing:** ↑ in an empty box, or the pencil beside a message, takes it back. Sending replaces it and everything after it. Files that were changed stay as they are.
+- **Other apps:** ask the chat for something elsewhere on your Mac and, once you agree, the bar does it. The bar hides while the chat is in front and comes back when you leave. ⌃Space shows it at any time.
+- **Keeping order:** pin, search (⌘F), rename and export chats as Markdown. Esc stops an answer, and ⇧⌘[ and ⇧⌘] move between chats.
+
 **It can look things up.** The chat searches the web, opens pages when it needs more, and links to its sources.
 
 - With a Claude or ChatGPT subscription, or an Anthropic or OpenAI key, the search words go through that service. API searches can cost extra, and searching with an API key has not been tried live yet. Other models look in Wikipedia.
@@ -88,7 +98,7 @@ Say "go to my paper shop project and fix the tests", or choose a folder under th
 - **⌘J** opens a terminal in the folder, with your own shell. The **Changes** tab beside it shows what differs from your last commit.
 - `AGENTS.md` or `CLAUDE.md` in the folder is read when it is opened.
 
-Chats are kept in `~/Library/Application Support/Tandem/Chats`, readable only by your account. The chat cannot yet take pictures or attachments, or listen to your voice.
+Chats are kept in `~/Library/Application Support/Tandem/Chats`, readable only by your account. Attached files are copied there too, and are deleted with their chat.
 
 ## Why it is quick
 

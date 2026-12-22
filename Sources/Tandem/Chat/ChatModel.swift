@@ -95,6 +95,25 @@ final class ChatModel: ObservableObject {
     /// The message just sent, which is the only one that pours in.
     @Published private(set) var fresh: UUID?
     @Published var draft = ""
+    @Published private(set) var files: [Attachment] = []
+    /// The earlier message being written again.
+    @Published private(set) var editing: UUID?
+    /// Chats with an answer that has not been seen.
+    @Published private(set) var unseen: Set<UUID> = []
+    /// Goes up when the list of chats should be searched.
+    @Published var searchRequest = 0
+    private var drafts: [UUID?: Draft] = [:]
+    /// To go next, whatever happened to the answer before it.
+    private var hurried: UUID?
+    /// Gets something done in other apps, and says how it went. Nil where there is nobody to do it.
+    var onMac: ((String) async -> String)?
+    var stopMac: () -> Void = {}
+    /// Stops taking down what is said, once the message has gone.
+    var hush: () -> Void = {}
+    /// Something in a chat wants a look.
+    var onNews: () -> Void = {}
+    /// Whether the chat is what the user is looking at.
+    var inFront: () -> Bool = { true }
     @Published var problem: String?
     @Published private(set) var focusRequest = 0
     /// A folder chosen before the first message.
@@ -104,7 +123,7 @@ final class ChatModel: ObservableObject {
     /// What can be put back, by the reply that changed it. Kept until Tandem quits.
     @Published private(set) var undoable: [UUID: [Workspace.Change]] = [:]
     let settings: Settings
-    private let store: ChatStore
+    let store: ChatStore
     private var sessions: [UUID: Session] = [:]
     /// Commands the user said yes to for the whole of a chat.
     private var allowed: [UUID: Set<String>] = [:]
@@ -133,8 +152,19 @@ final class ChatModel: ObservableObject {
         return Array(chats.sorted { $0.updated > $1.updated }.compactMap(\.folder).filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }.prefix(6))
     }
 
+    /// Puts away what was being written here, and takes out what was being written there.
+    private func turn(to id: UUID?) {
+        drafts[selected] = draft.isEmpty && files.isEmpty ? nil : Draft(text: draft, files: files, editing: editing)
+        selected = id
+        let d = drafts.removeValue(forKey: id) ?? Draft()
+        draft = d.text
+        files = d.files
+        editing = d.editing
+        if let id { unseen.remove(id) }
+    }
+
     func new() {
-        selected = nil
+        if selected != nil { turn(to: nil) }
         nextFolder = nil
         fresh = nil
         problem = nil
@@ -145,7 +175,7 @@ final class ChatModel: ObservableObject {
 
     func select(_ id: UUID) {
         guard id != selected else { return }
-        selected = id
+        turn(to: id)
         fresh = nil
         problem = nil
         tidy()
@@ -159,6 +189,7 @@ final class ChatModel: ObservableObject {
     }
 
     func delete(_ id: UUID) {
+        let gone = chats.first { $0.id == id }
         do { try store.delete(id) } catch {
             problem = "That chat could not be deleted. \(error.localizedDescription)"
             return
@@ -166,9 +197,12 @@ final class ChatModel: ObservableObject {
         live[id]?.stop()
         live[id] = nil
         asking.remove(id)
+        unseen.remove(id)
+        for m in (gone?.messages ?? []) + (gone?.waiting ?? []) { m.files?.forEach(store.forget) }
+        if selected == id { files.forEach(store.forget); draft = ""; files = []; editing = nil } else { drafts.removeValue(forKey: id)?.files.forEach(store.forget) }
         drop(id)
         chats.removeAll { $0.id == id }
-        if selected == id { new() }
+        if selected == id { new(); drafts[id] = nil }
     }
 
     /// Opens a folder by hand. Nil closes it.
@@ -193,13 +227,27 @@ final class ChatModel: ObservableObject {
 
     func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, reply == nil else { return }
+        guard !text.isEmpty || !files.isEmpty else { return }
+        hush()
+        var message = Chat.Message(role: .user, text: text)
+        message.files = files.isEmpty ? nil : files
+        if reply != nil {
+            // It has its hands full. This goes as soon as it is done.
+            guard let id = selected, editing == nil else { return }
+            change(id) { $0.waiting = ($0.waiting ?? []) + [message] }
+            draft = ""
+            files = []
+            return
+        }
+        let replaced = editing
         draft = ""
+        files = []
+        editing = nil
         problem = nil
         var id = selected ?? UUID()
         if chat == nil {
             var c = Chat()
-            c.title = Chat.title(for: text)
+            c.title = Chat.title(for: text.isEmpty ? message.files?.first?.name ?? "" : text)
             c.folder = nextFolder
             c.editsFreely = nextEdits ? true : nil
             nextFolder = nil
@@ -208,16 +256,137 @@ final class ChatModel: ObservableObject {
             chats.insert(c, at: 0)
             if let spare { sessions[id] = spare; self.spare = nil }
         }
-        let message = Chat.Message(role: .user, text: text)
-        fresh = message.id
+        if let replaced, let i = chat?.messages.firstIndex(where: { $0.id == replaced }), let old = chat?.messages[i...] {
+            let still = Set((message.files ?? []).map(\.id))
+            for m in old { m.files?.filter { !still.contains($0.id) }.forEach(store.forget); undoable[m.id] = nil }
+            change(id) { $0.messages.removeSubrange(i...) }
+            drop(id)
+        }
         selected = id
-        change(id) { $0.messages.append(message); $0.updated = Date() }
+        say(message, id)
+    }
+
+    private func say(_ m: Chat.Message, _ id: UUID) {
+        fresh = m.id
+        change(id) { $0.messages.append(m); $0.updated = Date() }
         answer(id)
     }
+
+    // MARK: Waiting messages
+
+    /// The next one goes once an answer ended well. After a stop or a problem they are held, because they may no longer fit.
+    private func next(_ id: UUID, well: Bool) {
+        guard live[id] == nil, let all = chats.first(where: { $0.id == id })?.waiting, let first = all.first else { return }
+        guard well || hurried == first.id else { return }
+        hurried = nil
+        change(id) { $0.waiting = all.count == 1 ? nil : Array(all.dropFirst()) }
+        say(first, id)
+    }
+
+    func sendNow(_ message: UUID) {
+        guard let id = selected, var all = chat?.waiting, let i = all.firstIndex(where: { $0.id == message }) else { return }
+        all.insert(all.remove(at: i), at: 0)
+        change(id) { $0.waiting = all }
+        problem = nil
+        hurried = message
+        if live[id] == nil { next(id, well: true) } else { stop() }
+    }
+
+    func removeWaiting(_ message: UUID) { take(message)?.files?.forEach(store.forget) }
+
+    func editWaiting(_ message: UUID) {
+        guard let m = take(message) else { return }
+        draft = draft.isEmpty ? m.text : m.text + "\n" + draft
+        files = (m.files ?? []) + files
+        focusRequest += 1
+    }
+
+    private func take(_ message: UUID) -> Chat.Message? {
+        guard let id = selected, let m = chat?.waiting?.first(where: { $0.id == message }) else { return nil }
+        change(id) { c in
+            c.waiting?.removeAll { $0.id == message }
+            if c.waiting?.isEmpty == true { c.waiting = nil }
+        }
+        return m
+    }
+
+    // MARK: Writing again
+
+    /// Takes an earlier message back into the box. Sending it replaces that message and all that came after.
+    func edit(_ message: UUID) {
+        guard reply == nil, let m = chat?.messages.first(where: { $0.id == message }), m.role == .user else { return }
+        if editing == nil { files.forEach(store.forget) }
+        draft = m.text
+        files = m.files ?? []
+        editing = message
+        focusRequest += 1
+    }
+
+    func editLast() {
+        if let m = chat?.waiting?.last { editWaiting(m.id) } else if let m = chat?.messages.last(where: { $0.role == .user }) { edit(m.id) }
+    }
+
+    func cancelEditing() {
+        guard let e = editing else { return }
+        let before = Set((chat?.messages.first { $0.id == e }?.files ?? []).map(\.id))
+        files.filter { !before.contains($0.id) }.forEach(store.forget)
+        editing = nil
+        draft = ""
+        files = []
+    }
+
+    // MARK: Attaching
+
+    func attach(_ urls: [URL]) {
+        problem = nil
+        for u in urls {
+            var folder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: u.path, isDirectory: &folder), folder.boolValue { open(folder: u.path); continue }
+            Task {
+                do {
+                    let (a, d) = try await Task.detached { try Attachment.read(u) }.value
+                    add(a, d)
+                } catch { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    func attach(picture data: Data) {
+        Task {
+            let small = await Task.detached { NSImage(data: data).flatMap(Attachment.picture) }.value
+            if let small { add(Attachment(name: "Picture", kind: .picture), small) } else { problem = "That picture could not be opened." }
+        }
+    }
+
+    private func add(_ a: Attachment, _ d: Data) {
+        guard files.count < 10 else { problem = "Ten files at a time is the most that can be attached."; return }
+        do { try store.keep(a, d); files.append(a); focusRequest += 1 } catch { problem = "\(a.name) could not be attached. \(error.localizedDescription)" }
+    }
+
+    func detach(_ a: Attachment) {
+        files.removeAll { $0.id == a.id }
+        // The message being edited still has it until the new one is sent.
+        if editing == nil { store.forget(a) }
+    }
+
+    // MARK: Keeping order
+
+    func pin(_ id: UUID) { change(id) { $0.pinned = $0.pinned == true ? nil : true } }
+
+    /// The chat above or below this one in the list.
+    func step(_ by: Int) {
+        let all = Chat.grouped(chats).flatMap(\.chats)
+        guard !all.isEmpty else { return }
+        guard let i = all.firstIndex(where: { $0.id == selected }) else { return select(all[0].id) }
+        select(all[min(all.count - 1, max(0, i + by))].id)
+    }
+
+    func saw() { if let selected { unseen.remove(selected) } }
 
     /// Asks again for the last answer, from a clean start.
     func retry() {
         guard let id = selected, live[id] == nil, let c = chat, let last = c.messages.last else { return }
+        if editing != nil { cancelEditing() }
         problem = nil
         fresh = nil
         if last.role == .assistant { change(id) { $0.messages.removeLast() } }
@@ -257,7 +426,7 @@ final class ChatModel: ObservableObject {
         live[id] = r
         Task {
             var problem: String?
-            do { try await converse(id, r, last.text, earlier) } catch { if !r.stopped { problem = error.localizedDescription } }
+            do { try await converse(id, r, last, earlier) } catch { if !r.stopped { problem = error.localizedDescription } }
             guard live[id] === r else { return }
             await r.settle(visible && selected == id && !r.stopped ? 1.2 : 0)
             guard live[id] === r else { return }
@@ -284,7 +453,9 @@ final class ChatModel: ObservableObject {
             if !r.changes.isEmpty { undoable[m.id] = Self.merged(r.changes) }
             change(id) { $0.messages.append(m); $0.updated = Date() }
             touched += 1
+            next(id, well: problem == nil && !r.stopped)
             tidy()
+            if live[id] == nil, !r.stopped, !(selected == id && inFront()) { unseen.insert(id); onNews() }
         }
     }
 
@@ -314,7 +485,9 @@ final class ChatModel: ObservableObject {
     // MARK: Working
 
     /// Lets the model talk, does what it asks for, tells it what happened, and goes on until it has nothing more to do.
-    private func converse(_ id: UUID, _ r: LiveReply, _ said: String, _ earlier: [Chat.Message]) async throws {
+    private func converse(_ id: UUID, _ r: LiveReply, _ message: Chat.Message, _ before: [Chat.Message]) async throws {
+        let store = store
+        let (said, pictures, earlier, shown) = await Task.detached { Self.unpacked(message, before, store) }.value
         /// Everything since the user’s message, in case a model has to be told again.
         var story: [String] = [], next = said, failures = 0
         for round in 0..<Self.rounds {
@@ -322,10 +495,17 @@ final class ChatModel: ObservableObject {
             try await session.ready.value
             let forgotten = await session.provider.takeForgotten()
             if r.stopped { return }
+            var seen = shown
+            if !(shown + pictures).isEmpty, !(await ModelCatalog.seesImages(session.config)) {
+                guard pictures.isEmpty else { throw ProviderError("This model can’t see pictures. Choose another one under the message box, then try again.") }
+                seen = []
+            }
             let limit = session.config.kind.isLocal ? 12_000 : 60_000
             var whole = Chat.request(said, after: earlier, folder: place(id), limit: limit)
             if !story.isEmpty { whole += "\n\nSince then:\n\n" + String(story.joined(separator: "\n\n").suffix(limit * 2)) + "\n\nCarry on from there." }
-            let stream = try await session.provider.stream(Turn(text: new || forgotten ? whole : next, fullText: whole))
+            let joining = new || forgotten
+            let images: [Data] = joining ? seen + pictures : round == 0 ? pictures : []
+            let stream = try await session.provider.stream(Turn(text: joining ? whole : next, images: images, fullText: whole))
             r.asked = true
             if r.stopped { await session.provider.cancel() }
             for try await piece in stream where !r.stopped { r.add(piece) }
@@ -372,6 +552,18 @@ final class ChatModel: ObservableObject {
         }
     }
 
+    /// What was said with its documents written out, and the pictures that a model joining now should still be shown.
+    private nonisolated static func unpacked(_ m: Chat.Message, _ before: [Chat.Message], _ store: ChatStore) -> (String, [Data], [Chat.Message], [Data]) {
+        let now = store.whole(m)
+        var earlier = before, shown: [Data] = []
+        for i in earlier.indices.reversed() where earlier[i].files != nil {
+            let w = store.whole(earlier[i])
+            earlier[i].text = w.text + (w.pictures.isEmpty ? "" : "\n[Pictures came with this message.]")
+            if shown.count + w.pictures.count <= 6 { shown = w.pictures + shown }
+        }
+        return (now.text, now.pictures, earlier, shown)
+    }
+
     private func place(_ id: UUID) -> String? {
         chats.first { $0.id == id }?.folder.flatMap { try? Workspace($0).introduction() }
     }
@@ -407,6 +599,7 @@ final class ChatModel: ObservableObject {
         let what = "[\(about.kind.rawValue): \(about.about)]\n"
         func permit(_ question: String, always: String? = nil) async -> Bool {
             asking.insert(id)
+            if !(selected == id && inFront()) { onNews() }
             defer { asking.remove(id) }
             return await r.question(.init(step: step, question: question, always: always))
         }
@@ -424,6 +617,16 @@ final class ChatModel: ObservableObject {
                 r.change(step) { $0.state = .done }
                 touched += 1
                 return what + w.introduction()
+            }
+            if case .mac(let request) = d {
+                guard let onMac else { throw ProviderError("Other apps cannot be used from here. Tell the user to ask the bar at the top of the screen.") }
+                guard await permit("Do this on your Mac?") else { return refused() }
+                r.change(step) { $0.state = .running }
+                r.lookups[step] = { [weak self] in self?.stopMac() }
+                defer { r.lookups[step] = nil }
+                let out = await onMac(request)
+                r.change(step) { $0.state = r.stopped ? .failed : .done; $0.output = out }
+                return what + "What Tandem said when it finished:\n" + out
             }
             if case .web(let words) = d {
                 guard settings.web else { throw ProviderError("The user has switched web search off. They can turn it on under the message box.") }
@@ -446,7 +649,7 @@ final class ChatModel: ObservableObject {
             let w = try Workspace(path)
             r.change(step) { $0.state = .running }
             switch d {
-            case .folder, .web, .page: return ""
+            case .folder, .web, .page, .mac: return ""
             case .list(let p):
                 let out = try await Task.detached { try w.list(p) }.value
                 r.change(step) { $0.state = .done; $0.output = out }
@@ -527,7 +730,7 @@ final class ChatModel: ObservableObject {
     }
     private var told: Set<UUID> = []
 
-    private var system: String { Chat.system(instructions: settings.instructions, memory: settings.memory, web: settings.web ? Deed.web(onlyWikipedia: Web.onlyWikipedia(settings.provider)) : nil) }
+    private var system: String { Chat.system(instructions: settings.instructions, memory: settings.memory, web: settings.web ? Deed.web(onlyWikipedia: Web.onlyWikipedia(settings.provider)) : nil, mac: onMac != nil) }
 
     private func start(_ config: ProviderConfig, _ system: String) -> Session {
         let p = config.make()
@@ -564,7 +767,7 @@ final class ChatModel: ObservableObject {
 
     /// Development only, for pictures.
     func preview(_ all: [Chat], _ id: UUID?, live r: LiveReply? = nil, fresh f: UUID? = nil) {
-        chats = all; selected = id; live = [:]; fresh = f
+        chats = all; selected = id; live = [:]; fresh = f; files = []; editing = nil; draft = ""
         if let id, let r { live[id] = r }
     }
 }

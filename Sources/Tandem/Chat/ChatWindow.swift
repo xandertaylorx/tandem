@@ -12,14 +12,39 @@ final class ChatWindow: NSObject, NSWindowDelegate {
 
     /// Return sends. With Shift it starts a new line instead.
     private final class Window: NSWindow {
+        var onPaste: () -> Bool = { false }
+        var onUp: () -> Bool = { false }
+        var onEscape: () -> Bool = { false }
+        private var writing: NSTextView? { (firstResponder as? NSTextView).flatMap { $0.isFieldEditor && !$0.hasMarkedText() ? $0 : nil } }
+        override func performKeyEquivalent(with e: NSEvent) -> Bool {
+            if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v", !(firstResponder is TerminalView), onPaste() { return true }
+            return super.performKeyEquivalent(with: e)
+        }
         override func sendEvent(_ e: NSEvent) {
+            if e.type == .keyDown, e.keyCode == 126, let t = writing, t.string.isEmpty, onUp() { return }
+            if e.type == .keyDown, e.keyCode == 53, !(firstResponder is TerminalView), (firstResponder as? NSTextView)?.hasMarkedText() != true, onEscape() { return }
             if e.type == .keyDown, e.keyCode == 36, e.modifierFlags.contains(.shift), let t = firstResponder as? NSTextView, t.isFieldEditor, !t.hasMarkedText() {
                 t.insertNewlineIgnoringFieldEditor(nil)
             } else { super.sendEvent(e) }
         }
     }
 
-    init(model: ChatModel, openSettings: @escaping () -> Void) { self.model = model; self.openSettings = openSettings }
+    private let voice: Voice?
+    /// Told when the window becomes, or stops being, what the user is using.
+    var onFront: (Bool) -> Void = { _ in }
+    private var left: NSObjectProtocol?
+
+    init(model: ChatModel, voice: Voice? = nil, openSettings: @escaping () -> Void) {
+        self.model = model
+        self.voice = voice
+        self.openSettings = openSettings
+        super.init()
+        left = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onFront(false) }
+        }
+    }
+
+    var isFront: Bool { window?.isKeyWindow == true && NSApp.isActive }
 
     var isOpen: Bool { window.map { $0.isVisible || $0.isMiniaturized } ?? false }
 
@@ -34,7 +59,21 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         w.contentMinSize = NSSize(width: 620, height: 440)
         w.collectionBehavior = [.fullScreenPrimary]
         w.delegate = self
-        let host = NSHostingView(rootView: ChatView(model: model, side: side, settings: model.settings, openSettings: openSettings))
+        w.onPaste = { [weak self] in self?.pasted() ?? false }
+        w.onUp = { [weak self] in
+            guard let m = self?.model, m.editing == nil, m.files.isEmpty, m.draft.isEmpty, m.reply == nil || m.chat?.waiting != nil, m.chat != nil else { return false }
+            m.editLast()
+            return true
+        }
+        w.onEscape = { [weak self] in
+            // A question has its own use for Esc.
+            guard let self, self.model.reply?.ask == nil else { return false }
+            if let v = self.voice, v.listening, v.forChat { v.stop(); return true }
+            if self.model.editing != nil { self.model.cancelEditing(); return true }
+            if self.model.reply != nil { self.model.stop(); return true }
+            return false
+        }
+        let host = NSHostingView(rootView: ChatView(model: model, side: side, settings: model.settings, voice: voice, openSettings: openSettings))
         host.sizingOptions = []
         w.contentView = host
         window = w
@@ -51,11 +90,23 @@ final class ChatWindow: NSObject, NSWindowDelegate {
         if model.selected == nil { model.new() }
     }
 
+    /// Pictures and files go with the message. Words are pasted as usual.
+    private func pasted() -> Bool {
+        let p = NSPasteboard.general
+        if let urls = p.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { model.attach(urls); return true }
+        guard p.string(forType: .string) == nil, let d = p.data(forType: .png) ?? p.data(forType: .tiff) else { return false }
+        model.attach(picture: d)
+        return true
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { model.saw(); onFront(true) }
     func windowWillClose(_ notification: Notification) {
+        if let voice, voice.forChat { voice.stop() }
+        onFront(false)
         model.rest()
         NSApp.setActivationPolicy(.accessory)
     }
-    func windowDidMiniaturize(_ notification: Notification) { model.visible = false }
+    func windowDidMiniaturize(_ notification: Notification) { model.visible = false; onFront(false) }
     func windowDidDeminiaturize(_ notification: Notification) { model.visible = true }
 }
 
@@ -63,6 +114,7 @@ struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var side: Side
     let settings: Settings
+    var voice: Voice?
     let openSettings: () -> Void
     @State private var sidebar = true
     @State private var before: CGFloat?
@@ -86,9 +138,9 @@ struct ChatView: View {
                 if let p = model.problem {
                     Text(p).font(.system(size: 13)).foregroundStyle(Look.problem).textSelection(.enabled).padding(.horizontal, 24).padding(.bottom, 8)
                 }
-                Composer(model: model, settings: settings, busy: model.reply != nil, stopping: model.reply?.stopped ?? false, openSettings: openSettings)
+                Composer(model: model, settings: settings, busy: model.reply != nil, stopping: model.reply?.stopped ?? false, voice: voice, openSettings: openSettings)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.surface)
+            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.surface).modifier(Catches(model: model))
             if side.tab != nil {
                 SideView(side: side, model: model).frame(width: beside)
                     .overlay(alignment: .leading) {
@@ -104,7 +156,8 @@ struct ChatView: View {
         }
         .animation(still ? nil : .spring(duration: 0.35, bounce: 0.12), value: side.tab)
         .clipped().ignoresSafeArea().tint(Look.accent).background(Look.surface)
-        .onChange(of: model.focusRequest) { if model.chat == nil { opened = Date() } }
+        .onChange(of: model.selected) { if model.selected == nil { opened = Date() } }
+        .onChange(of: model.searchRequest) { self.sidebar = true }
     }
     @State private var opened = Date()
 
@@ -134,10 +187,12 @@ struct ChatView: View {
 private struct Sidebar: View {
     @ObservedObject var model: ChatModel
     @State private var search = ""
+    @FocusState private var searching: Bool
     @State private var renaming: UUID?
     @State private var title = ""
     @State private var deleting: Chat?
     @State private var over: UUID?
+    @State private var asked = 0
     @Namespace private var drop
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -156,7 +211,8 @@ private struct Sidebar: View {
             }.buttonStyle(.plain).help("New chat (⌘N)")
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Look.quiet).accessibilityHidden(true)
-                TextField("Search chats", text: $search).textFieldStyle(.plain).font(.system(size: 13))
+                TextField("Search chats", text: $search).textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
+                if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Look.quiet) }.buttonStyle(.plain).accessibilityLabel("Clear search") }
             }.padding(.horizontal, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -174,6 +230,8 @@ private struct Sidebar: View {
         }
         .padding(.top, 52).padding(.horizontal, 10).background(Look.side)
         .overlay(alignment: .trailing) { Rectangle().fill(Look.line).frame(width: 1) }
+        .onAppear { if model.searchRequest != asked { asked = model.searchRequest; searching = true } }
+        .onChange(of: model.searchRequest) { asked = model.searchRequest; searching = true }
         .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $title)
             Button("Rename") { if let renaming { model.rename(renaming, title) } }
@@ -193,6 +251,8 @@ private struct Sidebar: View {
                 Spacer(minLength: 0)
                 if model.asking.contains(c.id), !on { Text("Asking").font(.system(size: 11)).foregroundStyle(Look.accent) }
                 else if model.live[c.id] != nil, !on { Circle().fill(Look.accent).frame(width: 6, height: 6).accessibilityLabel("Answering") }
+                else if model.unseen.contains(c.id), !on { Circle().strokeBorder(Look.accent, lineWidth: 1.5).frame(width: 7, height: 7).accessibilityLabel("New answer") }
+                if c.waiting != nil, !on { Text("\(c.waiting?.count ?? 0)").font(.system(size: 11)).foregroundStyle(Look.quiet).help("Waiting to be sent") }
             }
             .padding(.horizontal, 12).frame(height: 32)
             .background { if on { Capsule().fill(Look.said).matchedGeometryEffect(id: "on", in: drop) } else if over == c.id { Capsule().fill(Look.wash) } }
@@ -201,7 +261,12 @@ private struct Sidebar: View {
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
         .onHover { if $0 { over = c.id } else if over == c.id { over = nil } }
         .contextMenu {
+            Button(c.pinned == true ? "Unpin" : "Pin") { model.pin(c.id) }
             Button("Rename…") { title = c.title; renaming = c.id }
+            Divider()
+            Button("Copy as Markdown") { model.copyChat(c) }
+            Button("Export…") { model.export(c) }
+            Divider()
             Button("Delete…", role: .destructive) { deleting = c }
         }
     }
@@ -229,9 +294,9 @@ private struct Conversation: View {
                         Button("Show earlier messages") { shown += 80 }.buttonStyle(QuietButton()).frame(maxWidth: .infinity)
                     }
                     ForEach(chat.messages.suffix(shown)) { m in
-                        if m.role == .user { Said(message: m, pours: m.id == model.fresh && !still) } else {
+                        if m.role == .user { Said(message: m, pours: m.id == model.fresh && !still, store: model.store, edit: live == nil ? { model.edit(m.id) } : nil).opacity(fades(m) ? 0.4 : 1) } else {
                             Answer(message: m, last: m.id == chat.messages.last?.id && live == nil, retry: model.retry,
-                                   undo: model.undoable[m.id].map { c in (c.count, { model.undo(m.id) }) })
+                                   undo: model.undoable[m.id].map { c in (c.count, { model.undo(m.id) }) }).opacity(fades(m) ? 0.4 : 1)
                         }
                     }
                     if let live { Arriving(live: live, decide: { model.decide($0, always: $1) }).id(live.id) }
@@ -249,6 +314,12 @@ private struct Conversation: View {
         }
     }
 
+    /// About to be replaced by the message being written again.
+    private func fades(_ m: Chat.Message) -> Bool {
+        guard let e = model.editing, let from = chat.messages.firstIndex(where: { $0.id == e }), let i = chat.messages.firstIndex(where: { $0.id == m.id }) else { return false }
+        return i >= from
+    }
+
     private func edge(_ side: UnitPoint, _ height: CGFloat) -> some View {
         LinearGradient(colors: [Look.surface, Look.surface.opacity(0)], startPoint: side, endPoint: side == .top ? .bottom : .top).frame(height: height).padding(.trailing, 16).allowsHitTesting(false)
     }
@@ -257,9 +328,22 @@ private struct Conversation: View {
 private struct Said: View {
     let message: Chat.Message
     let pours: Bool
+    let store: ChatStore
+    var edit: (() -> Void)?
+    @State private var over = false
     var body: some View {
-        HStack {
-            Spacer(minLength: 60)
+        VStack(alignment: .trailing, spacing: 6) {
+            if let f = message.files, !f.isEmpty { Files(files: f, store: store) }
+            if !message.text.isEmpty { bubble }
+        }.frame(maxWidth: .infinity, alignment: .trailing).contentShape(Rectangle()).onHover { over = $0 }
+    }
+    private var bubble: some View {
+        HStack(spacing: 2) {
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                if let edit { Button(action: edit) { Image(systemName: "pencil").font(.system(size: 12)) }.buttonStyle(QuietButton()).help("Edit and send again").accessibilityLabel("Edit message") }
+                CopyButton(text: message.text).labelStyle(.iconOnly)
+            }.frame(width: 60, alignment: .trailing).opacity(over ? 1 : 0)
             if pours {
                 Clock(born: message.date, life: Pour.life, animate: true) { t in words.opacity(Wet.ramp(t, 0.12, 0.34)).background(Pour(t: t)) }
             } else { words.background(Look.said, in: RoundedRectangle(cornerRadius: 20, style: .circular)) }
@@ -372,16 +456,36 @@ private struct Composer: View {
     @ObservedObject var settings: Settings
     let busy: Bool
     let stopping: Bool
+    var voice: Voice?
     let openSettings: () -> Void
     @FocusState private var focused: Bool
     @State private var anchor = ScreenAnchor.Holder()
     @State private var folderAnchor = ScreenAnchor.Holder()
     @State private var editsAnchor = ScreenAnchor.Holder()
-    private var empty: Bool { model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { model.files.isEmpty && model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        VStack(spacing: 6) {
+            if let w = model.chat?.waiting { Waiting(model: model, messages: w).padding(.horizontal, 8) }
+            box
+        }
+        .frame(maxWidth: 740).padding(.horizontal, 20).padding(.bottom, 18).padding(.top, 6)
+        .onAppear { focused = true }.onChange(of: model.focusRequest) { focused = true }
+        .task(id: settings.provider) { try? await settings.loadCatalog() }
+    }
+
+    private var box: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Message Tandem", text: $model.draft, axis: .vertical)
+            if model.editing != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil").font(.system(size: 11))
+                    Text("Sending replaces this message and everything after it. Changed files stay as they are.").lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("Cancel", action: model.cancelEditing).buttonStyle(QuietButton()).help("Esc")
+                }.font(.system(size: 12)).foregroundStyle(Look.quiet).padding(.leading, 6)
+            }
+            if !model.files.isEmpty { Files(files: model.files, store: model.store, remove: model.detach).padding(.leading, 4).padding(.top, 2) }
+            TextField(busy ? "Write the next message" : "Message Tandem", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain).font(Look.words(16)).lineSpacing(3).foregroundStyle(Look.text).lineLimit(1...9).focused($focused)
                 .onSubmit { model.send(); focused = true }
                 .padding(.leading, 6).padding(.top, 4)
@@ -392,13 +496,12 @@ private struct Composer: View {
         .background(Look.raised, in: RoundedRectangle(cornerRadius: 24, style: .circular))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .circular).strokeBorder(Look.line))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
-        .frame(maxWidth: 740).padding(.horizontal, 20).padding(.bottom, 18).padding(.top, 6)
-        .onAppear { focused = true }.onChange(of: model.focusRequest) { focused = true }
-        .task(id: settings.provider) { try? await settings.loadCatalog() }
     }
 
     private func controls(short: Bool) -> some View {
             HStack(spacing: short ? 2 : 8) {
+                Button(action: model.chooseFiles) { Image(systemName: "plus").font(.system(size: 13)) }
+                    .buttonStyle(RoundButton(solid: false, bare: true)).help("Attach files or pictures (⌘U). You can also drop or paste them.").accessibilityLabel("Attach files").padding(.trailing, short ? 0 : -6)
                 Button { pop(folders(), folderAnchor) } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "folder").font(.system(size: 11))
@@ -424,11 +527,13 @@ private struct Composer: View {
                 Button { pop(OptionsMenu.models(settings, openSettings: openSettings), anchor) } label: { Label(model.modelName, systemImage: "chevron.down").labelStyle(Trailing()).lineLimit(1).fixedSize() }
                     .buttonStyle(QuietButton()).background(ScreenAnchor(holder: anchor)).help("Which model answers").accessibilityLabel("Model: \(model.modelName)")
                 Spacer(minLength: 4)
+                if let voice { MicButton(voice: voice, model: model) }
                 if busy {
                     Button(action: model.stop) { Image(systemName: "stop.fill").font(.system(size: 10)) }
-                        .buttonStyle(RoundButton(solid: true)).disabled(stopping).help("Stop").accessibilityLabel("Stop")
-                } else {
-                    Button(action: model.send) { SendDrop(full: !empty) }.buttonStyle(.plain).disabled(empty).help("Send (Return)").accessibilityLabel("Send")
+                        .buttonStyle(RoundButton(solid: true)).disabled(stopping).help("Stop (Esc)").accessibilityLabel("Stop")
+                }
+                if !busy || !empty {
+                    Button(action: model.send) { SendDrop(full: !empty) }.buttonStyle(.plain).disabled(empty).help(busy ? "Sends when this answer is done (Return)" : "Send (Return)").accessibilityLabel(busy ? "Send next" : "Send")
                 }
             }
     }

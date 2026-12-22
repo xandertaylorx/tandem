@@ -311,28 +311,37 @@ public final class ShellSession: @unchecked Sendable {
     private let pid: pid_t
     private let source: DispatchSourceRead
     private let queue = DispatchQueue(label: "tandem.terminal")
+    /// Asked for before the shell had started. Only touched on the queue.
+    private final class Size { var wanted: winsize?; var started = false }
+    private let size: Size
 
     /// `heard` and `ended` are called on a queue of the session's own.
     public init(folder: String, rows: Int, columns: Int, heard: @escaping @Sendable (Data) -> Void, ended: @escaping @Sendable () -> Void) throws {
         let fd = posix_openpt(O_RDWR | O_NOCTTY)
         guard fd >= 0, grantpt(fd) == 0, unlockpt(fd) == 0, let name = ptsname(fd) else { if fd >= 0 { close(fd) }; throw ProviderError("A terminal could not be opened.") }
-        var size = winsize(ws_row: UInt16(rows), ws_col: UInt16(columns), ws_xpixel: 0, ws_ypixel: 0)
-        _ = ioctl(fd, TIOCSWINSZ, &size)
+        var first = winsize(ws_row: UInt16(rows), ws_col: UInt16(columns), ws_xpixel: 0, ws_ypixel: 0)
+        _ = ioctl(fd, TIOCSWINSZ, &first)
         var env = Spawn.environment()
         env["TERM"] = "xterm-256color"; env["COLORTERM"] = "truecolor"; env["TERM_PROGRAM"] = "Tandem"
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
         let shell = env["SHELL"] ?? "/bin/zsh"
         // A terminal belongs to whichever new session opens it first, so it is opened again from inside. Without that, Control-C does nothing.
-        let open = "exec 0<>\"$1\" 1>&0 2>&0; exec -a \"$2\" \"$3\""
-        let arguments = ["sh", "-c", open, "sh", String(cString: name), "-" + NSString(string: shell).lastPathComponent, shell]
+        // The size is set from inside too: one given before anything has the terminal open is forgotten, and a shell that
+        // takes itself to be 80 wide leaves stray marks behind in a narrower window.
+        let open = "exec 0<>\"$1\" 1>&0 2>&0; /bin/stty rows \"$4\" columns \"$5\"; exec -a \"$2\" \"$3\""
+        let arguments = ["sh", "-c", open, "sh", String(cString: name), "-" + NSString(string: shell).lastPathComponent, shell, String(rows), String(columns)]
         do { pid = try Spawn.start("/bin/sh", arguments, env, in: folder, terminal: String(cString: name)) } catch { close(fd); throw error }
         main = fd
-        let child = pid
+        let child = pid, size = Size()
+        self.size = size
         source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [source] in
             var buffer = [UInt8](repeating: 0, count: 65_536)
             let n = read(fd, &buffer, buffer.count)
-            if n > 0 { heard(Data(buffer[..<n])) } else if n == 0 || (errno != EAGAIN && errno != EINTR) { source.cancel() }
+            if n > 0 {
+                if !size.started { size.started = true; if var w = size.wanted { _ = ioctl(fd, TIOCSWINSZ, &w) } }
+                heard(Data(buffer[..<n]))
+            } else if n == 0 || (errno != EAGAIN && errno != EINTR) { source.cancel() }
         }
         source.setCancelHandler {
             close(fd)
@@ -354,10 +363,11 @@ public final class ShellSession: @unchecked Sendable {
     }
 
     public func resize(rows: Int, columns: Int) {
-        queue.async { [main, source] in
+        queue.async { [main, source, size] in
             guard !source.isCancelled else { return }
-            var size = winsize(ws_row: UInt16(clamping: rows), ws_col: UInt16(clamping: columns), ws_xpixel: 0, ws_ypixel: 0)
-            _ = ioctl(main, TIOCSWINSZ, &size)
+            var now = winsize(ws_row: UInt16(clamping: rows), ws_col: UInt16(clamping: columns), ws_xpixel: 0, ws_ypixel: 0)
+            if !size.started { size.wanted = now }
+            _ = ioctl(main, TIOCSWINSZ, &now)
         }
     }
 
