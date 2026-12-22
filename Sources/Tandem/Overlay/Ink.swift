@@ -8,6 +8,7 @@ struct InkStep: View {
     let scale: CGFloat
     let color: RGB
     var round = false
+    var words: RGB?
     /// Seconds since it began to appear, and a number that makes each one uneven in its own way.
     let t: Double
     let seed: Double
@@ -22,7 +23,7 @@ struct InkStep: View {
         let longest = text.split(separator: " ").map { Words.room(String($0), plain, within: 2000).width }.max() ?? 0
         ZStack {
             if k > 0.01 { outline(k).fill(Color(color)) }
-            Text(text).font(Font(longest > wide ? Words.serif(16 * scale * wide / longest * 0.98, .semibold) : plain)).foregroundStyle(Color(color.contrast(Palette.ivory) > 2.6 ? Palette.ivory : Palette.ink))
+            Text(text).font(Font(longest > wide ? Words.serif(16 * scale * wide / longest * 0.98, .semibold) : plain)).foregroundStyle(Color(words ?? (color.contrast(Palette.ivory) > 2.6 ? Palette.ivory : Palette.ink)))
                 .multilineTextAlignment(.center).minimumScaleFactor(0.7)
                 .frame(width: wide, height: rect.height).position(x: rect.midX, y: rect.midY)
                 .opacity(Wet.ramp(t, 0.2, 0.5))

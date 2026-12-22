@@ -65,6 +65,7 @@ final class OverlayModel: ObservableObject {
     @Published var bubble: Bubble?
     @Published var splashes: [Splash] = []
     @Published var spoken: Spoken?
+    @Published var steps: [StepDrop] = []
     /// How loud the voice is right now.
     var level: () -> Float = { 0 }
     /// The display being controlled, outlined while Tandem is acting.
@@ -195,7 +196,7 @@ final class Overlay {
         if let panel = panelFrame() { out.append(panel) }
         for p in [model.pointer, CGEvent(source: nil)?.location].compactMap({ $0 }) { out.append(CGRect(x: p.x - 6, y: p.y - 6, width: 30, height: 32)) }
         if let b = model.board { out.append(b.area) }
-        return out + model.sketches.map(\.rect) + model.pins.values.map(\.rect)
+        return out + model.sketches.map(\.rect) + model.pins.values.map(\.rect) + model.steps.map(\.rect)
     }
 
     func spot(for size: CGSize, on bounds: CGRect, _ clutter: Clutter?, current: CGRect? = nil) -> CGPoint {
@@ -238,6 +239,52 @@ final class Overlay {
               Displays.holding(CGRect(origin: l.end, size: CGSize(width: 1, height: 1))) == Displays.holding(CGRect(origin: p, size: CGSize(width: 1, height: 1))),
               play(.journey(l.end, p, l.color, l.width)) != nil else { return 0 }
         return 0.3
+    }
+
+    // MARK: Teaching
+
+    /// Each circle is the next step of something being shown.
+    var teaching = false
+
+    /// Puts the next number beside a control. Pointing at the same one again does not count as another step.
+    private func step(_ m: Mark) {
+        let ring = m.reach, all = bounds(m.rect), r = StepDrop.radius
+        func fits(_ p: CGPoint) -> Bool { all.insetBy(dx: r + 4, dy: r + 4).contains(p) }
+        let corners = [CGPoint(x: ring.minX - 6, y: ring.minY - 6), CGPoint(x: ring.maxX + 6, y: ring.minY - 6),
+                       CGPoint(x: ring.minX - 6, y: ring.maxY + 6), CGPoint(x: ring.maxX + 6, y: ring.maxY + 6)]
+        let p = corners.first(where: fits) ?? CGPoint(x: min(all.maxX - r - 4, max(all.minX + r + 4, ring.midX)), y: min(all.maxY - r - 4, max(all.minY + r + 4, ring.maxY + r)))
+        var next = StepDrop(number: 1, mark: m.id, target: m.rect, point: p, born: Date())
+        if let i = model.steps.indices.last {
+            let last = model.steps[i], shared = last.target.intersection(m.rect), same = !shared.isNull && shared.width * shared.height > last.target.width * last.target.height * 0.5
+            // Kept as it is, but tied to the new circle.
+            next = StepDrop(number: same ? last.number : last.number + 1, mark: m.id, target: m.rect, point: p, born: same ? last.born : Date())
+            if same { next.from = last.from; model.steps.removeLast() } else {
+                if Displays.holding(last.rect) == Displays.holding(next.rect) { next.from = place(of: last) }
+                model.steps[i].point = place(of: last)
+                model.steps[i].passed = Date()
+            }
+        }
+        model.steps.append(next)
+        Task {
+            try? await Task.sleep(for: .seconds(StepDrop.linger + StepDrop.leave + 0.1))
+            model.steps.removeAll { $0.passed.map { Date().timeIntervalSince($0) > StepDrop.linger + StepDrop.leave } ?? false }
+        }
+    }
+
+    /// Where a drop is now, which moves as its circle follows the page.
+    private func place(of s: StepDrop) -> CGPoint {
+        guard let m = model.marks.first(where: { $0.id == s.mark }) else { return s.point }
+        return CGPoint(x: s.point.x + m.rect.minX - s.target.minX, y: s.point.y + m.rect.minY - s.target.minY)
+    }
+
+    /// Everything has been shown.
+    func endSteps() {
+        guard !model.steps.isEmpty else { return }
+        for i in model.steps.indices where model.steps[i].passed == nil {
+            model.steps[i].point = place(of: model.steps[i])
+            model.steps[i].passed = Date().addingTimeInterval(-StepDrop.linger)
+        }
+        Task { try? await Task.sleep(for: .seconds(StepDrop.leave + 0.1)); model.steps.removeAll { $0.passed != nil } }
     }
 
     // MARK: What is being said
@@ -441,8 +488,9 @@ final class Overlay {
         if let canvas { mark.width *= canvas.rect.width / 400 }
         if kind == .circle {
             mark.gap = gap(beside: rect)
-            if mark.sketch == nil, let start = Ring.points(rect, gap: mark.gap).first { mark.delay = travel(to: start) }
+            if mark.sketch == nil, !teaching, let start = Ring.points(rect, gap: mark.gap).first { mark.delay = travel(to: start) }
         }
+        if teaching, mark.sketch == nil, kind.points { step(mark) }
         if !text.isEmpty, ![.tag, .oval, .rect].contains(kind) { mark.label = room(for: mark) }
         model.marks.append(mark)
         if mark.sketch != nil { return }
@@ -478,7 +526,7 @@ final class Overlay {
 
     /// Every piece of text already on show, plus the lines and outlines words should not cross.
     private func taken(except id: UUID) -> [CGRect] {
-        model.marks.filter { $0.id != id && !$0.hidden }.flatMap { m -> [CGRect] in
+        model.steps.map(\.rect) + model.marks.filter { $0.id != id && !$0.hidden }.flatMap { m -> [CGRect] in
             var out: [CGRect] = []
             if let l = m.label { out.append(l.offsetBy(dx: m.rect.minX, dy: m.rect.minY)) }
             if m.kind == nil, !m.filled { out += Layout.trail(m.points, width: m.width) }
@@ -928,6 +976,8 @@ final class Overlay {
     }
 
     func clear() {
+        // Numbers stay between one step and the next.
+        for i in model.steps.indices where model.steps[i].passed == nil { model.steps[i].point = place(of: model.steps[i]) }
         if let m = model.marks.last(where: { $0.kind == .circle && $0.sketch == nil && !$0.hidden }) {
             let points = Ring.points(m.rect, gap: m.gap)
             if play(.wiped(points, m.color, m.width)) != nil, let end = points.last { left = (end, m.color, m.width, Date()) }
@@ -1159,6 +1209,13 @@ struct OverlayView: View {
             if let b = model.bubble, here(b.rect) {
                 BubbleView(bubble: b, hovered: model.hovered == b.id, animate: animate, close: { remove(b.id) }, moment: moment)
                     .offset(x: b.origin.x - origin.x, y: b.origin.y - origin.y).id(b.id).transition(.opacity)
+            }
+            ForEach(model.steps) { s in
+                let m = model.marks.first { $0.id == s.mark }
+                if here(s.rect), m?.hidden != true {
+                    let by = s.passed == nil ? m.map { CGVector(dx: $0.rect.minX - s.target.minX, dy: $0.rect.minY - s.target.minY) } ?? .zero : .zero
+                    StepDropView(drop: s, point: local(CGPoint(x: s.point.x + by.dx, y: s.point.y + by.dy)), from: s.from.map(local), animate: animate)
+                }
             }
             if let s = model.spoken, here(s.beside) {
                 SpokenView(spoken: s, level: model.level, animate: animate).offset(x: s.rect.minX - origin.x, y: s.rect.minY - origin.y)

@@ -186,6 +186,19 @@ enum DevTools {
             try? png.write(to: URL(fileURLWithPath: target))
             print("drew \(o.model.marks.count) marks, \(o.model.pins.count) cards, skipped \(skipped)")
             exit(0)
+        case "--step-test":
+            // Shows steps in memory and checks how they are counted.
+            let o = Overlay(ax: AXReader(), stream: ScreenStream(), hidden: true)
+            o.teaching = true
+            func show(_ x: CGFloat) { o.add(.circle, at: CGRect(x: x, y: 300, width: 80, height: 24), anchor: nil, text: "Here") }
+            func counted() -> String { o.model.steps.map { "\($0.number)\($0.passed == nil ? "" : " done")\($0.from == nil ? "" : " joined")" }.joined(separator: ", ") }
+            show(200); print("first:", counted())
+            o.clear(); show(205); print("same again:", counted())
+            o.clear(); show(600); print("second:", counted())
+            o.clear(); show(1000); print("third:", counted())
+            o.endSteps(); print("ended:", counted())
+            RunLoop.main.run(until: Date().addingTimeInterval(1)); print("a second later:", o.model.steps.count)
+            exit(0)
         case "--close-test":
             // Presses every close button, in memory, and checks that nothing is left behind.
             let o = Overlay(ax: AXReader(), stream: ScreenStream(), hidden: true), b = CGDisplayBounds(CGMainDisplayID()), m = o.model
@@ -392,6 +405,19 @@ enum DevTools {
                     return s
                 }()
                 SpokenView(spoken: s, level: { m == 101.6 ? 0 : 0.5 }, animate: true)
+            }
+            strip("steps", CGSize(width: 440, height: 170), [0.2, 0.55, 0.75, 1.2, 1.35, 1.6, 3.4, 3.8]) { m in
+                let spots = [CGPoint(x: 40, y: 120), CGPoint(x: 215, y: 50), CGPoint(x: 390, y: 110)]
+                ZStack(alignment: .topLeading) {
+                    ForEach(0..<3, id: \.self) { i in
+                        // Drawn oldest first, each on its own clock.
+                        let since = m - Double(i) * 0.4 - (i > 0 ? 0.05 : 0), passed = i < 2 && m > 1.6 && m - Double(i) * 0.4 > 1.8
+                        if since > 0 {
+                            let d = StepDrop(number: i + 1, mark: UUID(), target: .zero, point: spots[i], born: .distantPast, from: nil, passed: passed ? .distantPast : nil)
+                            StepDropView(drop: d, point: spots[i], from: i > 0 ? spots[i - 1] : nil, animate: true).environment(\.moment, passed ? 1.75 + (m - 3.4) * 0.5 : since)
+                        }
+                    }
+                }
             }
             exit(0)
         case "--ui-shots":

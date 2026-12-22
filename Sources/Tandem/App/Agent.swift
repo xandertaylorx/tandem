@@ -374,6 +374,7 @@ final class Agent: ObservableObject {
     }
 
     private func finish() {
+        overlay.endSteps()
         phase = .idle
         input.active = false
         observer.endRequest()
@@ -916,6 +917,7 @@ final class Agent: ObservableObject {
             if case .point = target, kind.points { r = r.insetBy(dx: -22, dy: -22) }
             var anchor: Int?
             if case .element(let id) = target { anchor = id }
+            overlay.teaching = settings.guide
             overlay.add(kind, at: r, anchor: anchor, text: text, seen: now.seen)
             return .proceed
         default: break
