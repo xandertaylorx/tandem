@@ -243,17 +243,19 @@ struct MarkView: View {
 
     var body: some View {
         // Slow movement needs few frames.
-        Clock(born: mark.born, life: mark.delay + (isStep ? InkStep.life : max(0.4, Poured.rest(time))), rate: isStep ? 30 : 60, animate: animate && !still) { t in
+        Clock(born: mark.born, life: mark.delay + (isStep ? InkStep.life : mark.pool ? BarPool.life(points.count) : mark.carried != nil ? 2 : max(0.4, Poured.rest(time))), rate: isStep ? 30 : 60, animate: animate && !still) { t in
             ZStack(alignment: .topLeading) { drawing(t - mark.delay); words(t - mark.delay) }
         }
         .accessibilityElement(children: .combine)
     }
 
+    static let chartTime = 0.8
     private var onBoard: Bool { if case .board = place { return true }; return false }
     /// A named shape in a diagram.
     private var isStep: Bool { onBoard && (mark.kind == .rect || mark.kind == .oval) && !mark.text.isEmpty }
     /// How long the pen takes.
     private var time: Double {
+        if onBoard, mark.straight { return Self.chartTime }
         if onBoard, mark.pointed || mark.step != nil { return 0.4 }
         switch mark.kind {
         case .circle, .box: return 0.8
@@ -292,7 +294,11 @@ struct MarkView: View {
                 .position(x: rect.midX, y: max(22, rect.minY - (mark.anchor == nil ? 0 : rect.height * 0.35) - 20)).opacity(Double(arrived(t)))
         case .note, .write: EmptyView()
         case nil:
-            if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero), t) }
+            if mark.pool { BarPool(points: points, width: mark.width, color: mark.color, t: t) }
+            else if mark.dot, let p = points.first {
+                let r = mark.width / 2 * Wet.spring(t)
+                Circle().fill(Color(mark.color)).frame(width: r * 2, height: r * 2).position(p)
+            } else if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero), t) }
             else if onBoard, mark.pointed, points.count > 1 {
                 // A bead at the end shows which way it goes.
                 Poured(path: Smooth(points: points).path(in: .zero), color: Color(night ? Palette.ivory : Palette.ink), width: mark.width, t: t, time: time, keepsBead: true)
@@ -345,7 +351,7 @@ struct MarkView: View {
                 .padding(.horizontal, Words.pad.width).padding(.vertical, Words.pad.height)
                 .frame(width: l.width, height: l.height, alignment: .leading)
                 .background { if !bare { Paper(color: back, radius: 12) } }
-                .offset(x: rect.minX + l.minX, y: rect.minY + l.minY).opacity(Double(arrived(t)))
+                .offset(x: rect.minX + l.minX, y: rect.minY + l.minY + (mark.carried ?? 0) * (1 - (t < 2 ? BarPool.rise(t + 0.2) : 1))).opacity(Double(arrived(t)))
         }
     }
 }

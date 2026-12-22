@@ -52,3 +52,42 @@ struct InkStep: View {
         }, closed: true).path(in: .zero)
     }
 }
+
+/// Bars that rise out of one pool. They are one shape, so they join where they meet.
+struct BarPool: View {
+    /// The top of each bar, then a point on the zero line.
+    let points: [CGPoint]
+    let width: CGFloat
+    let color: RGB
+    let t: Double
+
+    /// Between one bar starting and the next.
+    static let gap = 0.07
+    /// How deep the base is.
+    static func foot(_ width: CGFloat) -> CGFloat { width * 0.31 }
+    static func life(_ n: Int) -> Double { gap * Double(n) + 2 }
+
+    static func rise(_ t: Double) -> Double { t <= 0 ? 0 : 1 - exp(-6 * t) * (cos(11 * t) + 0.545 * sin(11 * t)) }
+
+    var body: some View {
+        let tops = points.dropLast(), zero = points.last?.y ?? 0, foot = Self.foot(width), pad = width * 0.7 + 20
+        let from = (tops.map(\.x).min() ?? 0) - width / 2, to = (tops.map(\.x).max() ?? 0) + width / 2
+        let high = min(zero, tops.map(\.y).min() ?? zero), low = max(zero + foot, tops.map(\.y).max() ?? zero), over = (low - high) * 0.4
+        let area = CGRect(x: from - pad, y: high - over - pad, width: to - from + pad * 2, height: low - high + over * 2 + pad * 2)
+        // Everything stops dead at the end: a chart that moves cannot be read.
+        let ended = t >= Self.life(points.count)
+        Liquid(parts: [base(from, to, zero, foot, area)] + tops.enumerated().map { i, p in
+            let after = t - Self.gap * Double(i), k = ended ? 1 : Self.rise(after)
+            let sway = ended ? 0 : width * 0.05 * exp(-3 * max(0, after)) * sin(after * 11 + Double(i) * 2)
+            // From inside the base, so there is never a seam.
+            let down = p.y > zero, root = zero + foot / 2, edge = down ? zero + foot : zero, end = edge + (p.y - edge) * k
+            return .box(CGRect(x: p.x - width / 2 + sway - area.minX, y: min(root, end) - area.minY, width: width, height: abs(end - root)), width * 0.27)
+        }, color: Color(color), softness: width * 0.1)
+        .frame(width: area.width, height: area.height).offset(x: area.minX, y: area.minY)
+    }
+
+    private func base(_ from: CGFloat, _ to: CGFloat, _ zero: CGFloat, _ foot: CGFloat, _ area: CGRect) -> Liquid.Part {
+        let over = width * 0.16, h = foot * Wet.out(t / 0.12)
+        return .box(CGRect(x: from - over - area.minX, y: zero + foot - h - area.minY, width: to - from + over * 2, height: h), foot / 2)
+    }
+}

@@ -28,6 +28,12 @@ struct Mark: Identifiable, Equatable {
     var tone = Tone()
     /// Figures are joined by straight lines. A curve would invent values in between.
     var straight = false
+    /// The bars of a chart, rising out of the base they share. The points are their tops, then one on the zero line.
+    var pool = false
+    /// For a value, how tall its bar is. It is carried up on top of it.
+    var carried: CGFloat?
+    /// A point on a line chart.
+    var dot = false
     /// When it was first shown. It is drawn once, however often it moves or is covered and uncovered.
     var born = Date()
     /// How long after the rest of its diagram it appears.
@@ -568,10 +574,12 @@ final class Overlay {
     }
 
     /// Words centred on a point of the board.
-    private func words(_ text: String, _ p: CGPoint, scale: CGFloat, on b: Board) {
+    private func words(_ text: String, _ p: CGPoint, scale: CGFloat, after: Double = 0, carried: CGFloat? = nil, on b: Board) {
         let size = Words.size(text, .note, scale)
         var m = Mark(kind: .note, rect: CGRect(origin: p, size: .zero), text: text, color: pen)
         m.scale = scale
+        m.delay = after
+        m.carried = carried
         m.label = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
         put(m, on: b)
     }
@@ -579,7 +587,10 @@ final class Overlay {
     /// Figures drawn to scale, each with its value beside it. Needs a board.
     func chart(_ data: [ChartPoint], bars: Bool) {
         guard let k = model.board?.scale, data.count > 1, let b = fill(CGSize(width: 470 * k, height: 250 * k)) else { return }
-        let plot = CGRect(x: b.inside.minX + 26 * k, y: b.inside.minY + 30 * k, width: b.inside.width - 52 * k, height: b.inside.height - 66 * k)
+        let wide = min(54 * k, (b.inside.width - 52 * k) / CGFloat(data.count) * 0.68), foot = bars ? BarPool.foot(wide) : 0
+        // Room for the values of what hangs below zero.
+        let under = bars && data.contains { $0.value < 0 } ? 20 * k : 0
+        let plot = CGRect(x: b.inside.minX + 26 * k, y: b.inside.minY + 30 * k, width: b.inside.width - 52 * k, height: b.inside.height - 66 * k - foot - under)
         let values = data.map(\.value), low = values.min()!, high = values.max()!, spread = high - low
         let bottom = bars ? min(0, low) : spread == 0 ? low - 1 : low - spread * 0.12, top = bars ? max(0, high) : spread == 0 ? high + 1 : high
         func y(_ v: Double) -> CGFloat { plot.maxY - plot.height * CGFloat((v - bottom) / max(top - bottom, .leastNonzeroMagnitude)) }
@@ -590,19 +601,28 @@ final class Overlay {
             bars ? plot.minX + each * (CGFloat(i) + 0.5) : timed ? plot.minX + plot.width * CGFloat((years[i] - years[0]) / (years.last! - years[0]))
                 : plot.minX + plot.width * CGFloat(i) / CGFloat(data.count - 1)
         }
-        let points = data.indices.map { CGPoint(x: xs[$0], y: y(values[$0])) }, base = bars ? y(0) : plot.maxY
-        put(Mark(kind: nil, rect: CGRect(x: b.inside.minX, y: base, width: b.inside.width, height: 0),
-                 points: [CGPoint(x: b.inside.minX, y: base), CGPoint(x: b.inside.maxX, y: base)], color: Palette.quiet, width: 1.2), on: b)
+        // The base lies just under zero, so what is below zero hangs from the far side of it.
+        let points = data.indices.map { CGPoint(x: xs[$0], y: y(values[$0]) + (values[$0] < 0 ? foot : 0)) }, base = bars ? y(0) : plot.maxY
+        if !bars { put(Mark(kind: nil, rect: CGRect(x: b.inside.minX, y: base, width: b.inside.width, height: 0),
+                 points: [CGPoint(x: b.inside.minX, y: base), CGPoint(x: b.inside.maxX, y: base)], color: Palette.quiet, width: 1.2), on: b) }
+        // When the pen reaches each point of a line.
+        var gone = [CGFloat(0)]
+        for (p, q) in zip(points, points.dropFirst()) { gone.append(gone.last! + hypot(q.x - p.x, q.y - p.y)) }
+        let passing = gone.map { g in (0...100).map { Double($0) / 100 }.first { Wet.pen($0) >= Double(g / max(1, gone.last!)) - 0.001 }! * MarkView.chartTime }
         if bars {
-            let w = min(54 * k, each * 0.62)
-            for p in points { put(Mark(kind: .rect, rect: CGRect(x: p.x - w / 2, y: min(p.y, base), width: w, height: max(1.5, abs(p.y - base))), color: pen), on: b) }
+            let ys = points.map(\.y) + [base, base + foot]
+            var all = Mark(kind: nil, rect: CGRect(x: plot.minX, y: ys.min()!, width: plot.width, height: ys.max()! - ys.min()!),
+                           points: points + [CGPoint(x: plot.minX, y: base)], color: pen, width: wide)
+            all.pool = true
+            put(all, on: b)
         } else {
-            var line = Mark(kind: nil, rect: CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height), points: points, color: pen, width: 2.4)
+            var line = Mark(kind: nil, rect: CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height), points: points, color: pen, width: 3.4 * k)
             line.straight = true
             put(line, on: b)
-            for p in points {
-                var dot = Mark(kind: nil, rect: CGRect(x: p.x, y: p.y, width: 0, height: 0), points: [p, CGPoint(x: p.x + 0.1, y: p.y)], color: pen, width: 8 * k)
-                dot.straight = true
+            for (p, after) in zip(points, passing) {
+                var dot = Mark(kind: nil, rect: CGRect(x: p.x, y: p.y, width: 0, height: 0), points: [p], color: pen, width: 9.5 * k)
+                dot.dot = true
+                dot.delay = after
                 put(dot, on: b)
             }
         }
@@ -618,7 +638,7 @@ final class Overlay {
             let free = spots.prefix(bars ? 2 : 4).filter { s in !used.contains { $0.intersects(box(s)) } && (box(s).maxY < base || bars) }
             guard let spot = free.first(where: { s in !trail.contains { $0.intersects(box(s)) } }) ?? free.first else { continue }
             used.append(box(spot))
-            words(d.text, spot, scale: small, on: b)
+            words(d.text, spot, scale: small, after: 0.2 + (bars ? BarPool.gap * Double(i) : passing[i]), carried: bars ? base + (dip ? foot : 0) - p.y : nil, on: b)
         }
         var named: [CGRect] = []
         for i in [data.count - 1] + Array(0..<data.count - 1) {
@@ -626,7 +646,7 @@ final class Overlay {
             let r = CGRect(x: xs[i] - size.width / 2 + 7, y: 0, width: size.width - 14, height: 1)
             if named.contains(where: { $0.insetBy(dx: -4, dy: 0).intersects(r) }) { continue }
             named.append(r)
-            words(data[i].label, CGPoint(x: xs[i], y: plot.maxY + 20 * k), scale: small, on: b)
+            words(data[i].label, CGPoint(x: xs[i], y: plot.maxY + foot + under + 18 * k), scale: small, on: b)
         }
     }
 
