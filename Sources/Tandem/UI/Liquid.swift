@@ -46,7 +46,7 @@ struct TandemMark: View {
     private var busy: Bool { phase == .thinking || phase == .acting || phase == .watching }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 40, paused: !busy || still)) { t in
+        TimelineView(.animation(paused: !busy || still)) { t in
             let beat = busy && !still ? (1 - cos(t.date.timeIntervalSinceReferenceDate * 5.2)) * 6 : 0
             Canvas { g, size in
                 let k = size.width / 100 * 0.74, away = CGFloat(beat) + (listening ? CGFloat(min(level * 1.4, 1)) * 13 : 0)

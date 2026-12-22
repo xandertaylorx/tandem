@@ -37,6 +37,29 @@ final class FollowUpTests: XCTestCase {
         XCTAssertEqual(CommandParser.parse("bars nothing here"), .prose("bars nothing here"))
     }
 
+    func testFigures() {
+        func p(_ s: String) -> Figure? { if case .figure(let f) = CommandParser.parse(s) { return f }; return nil }
+        // Every kind reads back the same from the line that describes it.
+        for s in ["pie Rent £900 | Food £300", "lines 2010, 2020 | UK 63, 67 | New Zealand 4.3, 5.1", "groups Q1, Q2 | 2024 £12k, £15k | 2025 £1,600, £18k",
+                  "scatter Price, Range | Mini £30k, 250 | Leaf £28k, 168", "timeline 1957: Sputnik | March 2020: Lockdown, at home", "meter Storage 72% | Steps 8/10",
+                  "versus Mac: Quiet, Fast | PC: Games", "venn Cats: Climb | Dogs: Bark | Both: Four legs", "mind Trip | Budget: £2,500, Cash | Food", "funnel Visited 12,000 | Paid 420",
+                  "table Phone, Price | One, £799"] {
+            XCTAssertEqual(p(s)?.line, s)
+        }
+        guard case .mind(_, let t)? = p("mind Trip | Budget: £2,500, Cash | Food") else { return XCTFail() }
+        XCTAssertEqual(t[0].points, ["£2,500", "Cash"])
+        guard case .meter(let m)? = p("meter Steps: 8/10 | Storage 72") else { return XCTFail() }
+        XCTAssertEqual(m.map(\.value), [0.8, 0.72]); XCTAssertEqual(m[0].label, "Steps"); XCTAssertEqual(m[1].text, "72%")
+        // A row with a figure missing is not drawn as if it were complete.
+        for s in ["lines 2010, 2020 | UK 63", "pie Rent", "table of contents", "lines of code", "mind the gap", "versus nothing"] { XCTAssertEqual(CommandParser.parse(s), .prose(s)) }
+    }
+
+    func testTicks() {
+        XCTAssertEqual(Ticks.round(0, 150), [0, 50, 100, 150])
+        XCTAssertEqual(Ticks.text(2000, like: ChartPoint(label: "a", value: 12000, text: "£12k")), "£2k")
+        XCTAssertEqual(Ticks.text(-0.5, like: ChartPoint(label: "a", value: 1.5, text: "$1.5")), "-$0.5")
+    }
+
     func testCells() {
         XCTAssertEqual(CommandParser.parse("cells X - O | - X - | - - -"), .cells([["X", "", "O"], ["", "X", ""], ["", "", ""]]))
         XCTAssertEqual(CommandParser.parse("cells Plan, Price | Small, 5 pounds"), .cells([["Plan", "Price"], ["Small", "5 pounds"]]))

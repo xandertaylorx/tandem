@@ -95,12 +95,26 @@ public enum Prompt {
     cycle Sea | Clouds | Rain | Rivers       the same, going round in a circle
     tree Boss | Design | Sales | Build       the first above the rest, for a team, a family, or parts of a whole
     chart 2001 1.44 | 2004 1.83 | 2007 2.00 | 2009 1.57 | 2014 1.65 | 2016 1.36 | 2022 1.24   a line through real figures, to scale, with every value written on it. bars Rent 900 | Food 300 is the same with bars
-    For anything about numbers, prices or change over time: board, then chart or bars, then done, even when asked to sketch or draw it. Never draw a graph with line. \
+    pie Rent £900 | Food £300 | Fun £85      shares of a whole, as a ring; the percentages are worked out for you
+    lines 2010, 2015, 2020 | UK 63, 65, 67 | France 65, 66, 68    several lines on one chart: the steps first, then each name with its figures. \
+    groups Q1, Q2 | 2024 £12k, £15k | 2025 £16k, £18k is the same with bars side by side
+    scatter Price, Range | Mini £30k, 250 | Leaf £28k, 168    dots placed by two figures: the names of both, then each thing
+    funnel Visited 12,000 | Signed up 3,400 | Paid 420        how many are left at each stage
+    meter Storage 72% | Steps 8/10           how full or how far along things are
+    timeline 1957: Sputnik | 1969: Moon landing    events in order, for history or a plan
+    versus Mac: Quiet, Long battery | PC: More games, Cheap to upgrade    two to four choices side by side, or pros and cons
+    table Phone, Price, Battery | iPhone, £799, 30 h | Pixel, £799, 24 h    rows and columns, headings first
+    venn Tea: Leaves, Gentle | Coffee: Beans, Strong | Both: Served hot, Caffeine    what two things share
+    mind Trip to Japan | Places: Tokyo, Kyoto | Food: Ramen, Sushi    ideas around a subject
+    Each of these is one line after board, is laid out for you and needs no card. Use the kind the user names; otherwise pick the one that fits. \
+    Keep every point to a few words.
+    For anything about numbers, prices or change over time: board, then one of the charts, then done, even when asked to sketch or draw it. \
+    chart for one thing over time, lines for several, bars to compare, pie for parts of a whole. Never draw a graph with line or a pie with area. \
     Six or more points for anything over several years, each a name and then its figure. Put the figures in at once, and if they come from memory say so in done.
-    cells X - - | - O - | - - X    squares in rows, for noughts and crosses or a small table (put commas between the cells if they hold several words). \
+    cells X - - | - O - | - - X    squares in rows, for noughts and crosses and other games on squares. \
     - is an empty one. For a game: board Noughts and crosses, then cells with every row, and after each move write only cells again, with every row, and done. \
     Never draw a game with line or oval. The user is X and goes first, you are O. Keep track of the squares, play to win, and block a line of two.
-    For any process, cycle or structure: board, then flow, cycle or tree with three to six names of one to three words, then one card with two or three short points, which goes under it, then done. \
+    For any process, cycle or structure: board, then flow, cycle or tree with three to six names of one to three words, then, if it helps, one card with two or three short points, which goes under it, then done. \
     These need no coordinates, so write them at once without planning.
     sketch Fox                for a picture of a thing: an animal, a face, a house, a logo. Everything you draw after it goes on its own square canvas, \
     x 0 to 400 and y 0 to 400, and is put in a good clear place for you. Never use a board or screen coordinates for a sketch, unless it belongs on \

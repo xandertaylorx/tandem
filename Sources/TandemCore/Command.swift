@@ -72,6 +72,8 @@ public enum Command: Equatable, Sendable {
     case flow([String], Steps)
     /// Real figures, plotted to scale by the app: a line, or bars.
     case chart([ChartPoint], bars: Bool)
+    /// Any other chart or figure laid out by the app.
+    case figure(Figure)
     /// Rows of squares, for a game or a table. An empty string is an empty square.
     case cells([[String]])
     /// A clean sheet to draw and write on.
@@ -121,7 +123,7 @@ public enum Command: Equatable, Sendable {
     /// Draws above the screen rather than in an app, and makes something new instead of pointing at what is there.
     public var floats: Bool {
         switch self {
-        case .sketch, .board, .flow, .chart, .cells, .line, .area: return true
+        case .sketch, .board, .flow, .chart, .figure, .cells, .line, .area: return true
         case .mark(let kind, .rect, _), .mark(let kind, .point, _): return !kind.points
         default: return false
         }
@@ -174,6 +176,7 @@ public enum Command: Equatable, Sendable {
         case .connect, .link: return "Draw an arrow"
         case .flow: return "Draw the steps"
         case .chart: return "Draw a chart"
+        case .figure(let f): return "Draw a \(f.line.prefix { $0 != " " })"
         case .cells: return "Draw a grid"
         case .board(let s): return s.isEmpty ? "Open a board" : s
         case .sketch(let s): return s.isEmpty ? "Sketch" : "Sketch \(s)"
@@ -329,8 +332,9 @@ public enum CommandParser {
                 .map { unquote($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
             return parts.count < 2 ? nil : .flow(Array(parts.prefix(8)), Steps(rawValue: verb) ?? .flow)
         case "chart", "bars":
-            let points = rest.split(separator: rest.contains("|") ? "|" : ",").compactMap { figure(String($0)) }
+            let points = rest.split(separator: rest.contains("|") ? "|" : ",").compactMap { ChartPoint(parsing: String($0)) }
             return points.count < 2 ? nil : .chart(Array(points.prefix(60)), bars: verb == "bars")
+        case let v where Figure.verbs.contains(v): return Figure.parse(v, rest).map { .figure($0) }
         case "cells":
             let rows = rest.split(separator: "|").map { row -> [String] in
                 let row = row.trimmingCharacters(in: .whitespaces)
@@ -381,18 +385,6 @@ public enum CommandParser {
             }
             return .mark(kind, t, unquote(label).replacingOccurrences(of: "\\n", with: "\n"))
         }
-    }
-
-    /// “2007 £2.00”, “2007: 2.00” or “Rent 1.2k”: a name, then its value.
-    private static func figure(_ s: String) -> ChartPoint? {
-        let words = s.split(separator: " ").map(String.init)
-        guard words.count > 1, let text = words.last else { return nil }
-        let bare = text.lowercased().filter { !"£$€¥%~,+".contains($0) }
-        let sizes: [(String, Double)] = [("bn", 1e9), ("k", 1e3), ("m", 1e6), ("b", 1e9)]
-        let size = sizes.first { bare.hasSuffix($0.0) }
-        guard let n = finite(String(bare.dropLast(size?.0.count ?? 0))) else { return nil }
-        let label = unquote(words.dropLast().joined(separator: " ")).trimmingCharacters(in: CharacterSet(charactersIn: ": "))
-        return label.isEmpty ? nil : ChartPoint(label: label, value: n * (size?.1 ?? 1), text: text)
     }
 
     private static func finite(_ text: String) -> Double? {

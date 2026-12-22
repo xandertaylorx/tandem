@@ -143,6 +143,7 @@ enum DevTools {
                     if o.model.board == nil { o.board("", in: b, on: b, clutter()) }
                     o.flow(n, kind)
                 case .chart(let data, let bars): if o.model.board == nil { o.board("", in: b, on: b, clutter()) }; o.chart(data, bars: bars)
+                case .figure(let f): if o.model.board == nil { o.board("", in: b, on: b, clutter()) }; o.figure(f)
                 case .cells(let rows): if o.model.board == nil { o.board("", in: b, on: b, clutter()) }; o.cells(rows)
                 // Stands for the end of a request in a file of several.
                 case .look: o.endSketch(); o.settle()
@@ -199,6 +200,11 @@ enum DevTools {
             o.endSteps(); print("ended:", counted())
             RunLoop.main.run(until: Date().addingTimeInterval(1)); print("a second later:", o.model.steps.count)
             exit(0)
+        case "--smooth-test":
+            Task { @MainActor in await SmoothTest().run(only: value(1)); exit(0) }
+            NSApplication.shared.setActivationPolicy(.accessory)
+            NSApplication.shared.run()
+            return true
         case "--close-test":
             // Presses every close button, in memory, and checks that nothing is left behind.
             let o = Overlay(ax: AXReader(), stream: ScreenStream(), hidden: true), b = CGDisplayBounds(CGMainDisplayID()), m = o.model

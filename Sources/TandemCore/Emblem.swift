@@ -19,12 +19,13 @@ public enum Emblem {
         return [at(-length - s, half), at(-notch - s, 0), at(-length - s, -half)]
     }
 
-    public static var front: CGPath {
+    /// Worked out once. Joining the outline takes a while and it is drawn on every frame.
+    nonisolated(unsafe) public static let front: CGPath = {
         let p = CGMutablePath()
         p.addLines(between: frontLine)
         p.closeSubpath()
         return p.union(p.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 10))
-    }
+    }()
     /// `away` moves the second pointer further behind the first.
     public static func back(_ away: CGFloat = 0) -> CGPath {
         let p = CGMutablePath()

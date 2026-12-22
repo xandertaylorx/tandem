@@ -6,13 +6,14 @@ public enum OnShow {
         "ON SHOW: your sketch “\(name)”. Shapes written now without a sketch line are added to it, in the same 0 to 400 coordinates. To redraw it write sketch \(name) again; it stays in the same place, so do not clear first." + meant
     }
 
-    public static func board(_ title: String, steps: [String] = [], notes: [String] = []) -> String {
+    public static func board(_ title: String, steps: [String] = [], notes: [String] = [], drawn: String = "") -> String {
         // A board with only points on it is a list.
-        if steps.isEmpty, !notes.isEmpty { return list(title, notes, place: "right") }
+        if steps.isEmpty, drawn.isEmpty, !notes.isEmpty { return list(title, notes, place: "right") }
         return "ON SHOW: your board “\(title)”."
             + (steps.isEmpty ? "" : " Its boxes: \(steps.joined(separator: " | ")).")
+            + (drawn.isEmpty ? "" : " It was drawn with: \(drawn). To change it write that line again, changed, or another kind of chart with the same figures.")
             + (notes.isEmpty ? "" : " Its notes: \(notes.joined(separator: " | ")).")
-            + " Written now without a board line: flow, cycle, tree, chart, bars or cells replaces what is on it, card replaces its notes, and shapes are added to it in the same coordinates. Do not clear first." + meant
+            + " Written now without a board line: flow, cycle, tree, cells or any chart or figure replaces what is on it, card replaces its notes, and shapes are added to it in the same coordinates. Do not clear first." + meant
     }
 
     public static func list(_ title: String, _ points: [String], place: String) -> String {

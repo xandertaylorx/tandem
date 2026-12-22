@@ -49,30 +49,50 @@ enum Wet {
     }
 }
 
+/// Development only: when frames were asked for.
+enum Beat {
+    nonisolated(unsafe) static var on = false
+    nonisolated(unsafe) static var dates: Set<Date> = []
+    static func tick(_ d: Date) { if on { dates.insert(d) } }
+}
+
 private struct MomentKey: EnvironmentKey { static let defaultValue: Double? = nil }
 extension EnvironmentValues {
     /// Fixes the moment shown, in seconds since things began, for pictures.
     var moment: Double? { get { self[MomentKey.self] } set { self[MomentKey.self] = newValue } }
 }
 
+/// When something is first seen. Working out where it goes can take a few frames, and those must not be missing from its beginning.
+final class Start {
+    static let slack = 0.35
+    private var born: Date?, seen = Date()
+    func since(_ b: Date, _ now: Date) -> Double {
+        if born != b { born = b; let late = now.timeIntervalSince(b); seen = late > 0 && late < Self.slack ? now : b }
+        return now.timeIntervalSince(seen)
+    }
+}
+
 /// Tells what is inside how long ago it began, and stops asking for frames once it has come to rest.
 struct Clock<Content: View>: View {
+    static var slack: Double { Start.slack }
     let born: Date
     /// When everything has settled. Nothing moves after this.
     let life: Double
-    var rate = 60.0
     let animate: Bool
     @ViewBuilder let content: (Double) -> Content
     @State private var done = false
+    @State private var start = Start()
     @Environment(\.moment) private var moment
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / rate, paused: done || !animate || moment != nil)) { line in
-            content(min(life, max(0, moment ?? (done || !animate ? life : line.date.timeIntervalSince(born)))))
+        // As many frames as the display shows. Asking for a set number leaves uneven gaps between them.
+        TimelineView(.animation(paused: done || !animate || moment != nil)) { line in
+            let _ = Beat.tick(line.date)
+            content(min(life, max(0, moment ?? (done || !animate ? life : start.since(born, line.date)))))
         }
         .task(id: born) {
             done = false
-            try? await Task.sleep(for: .seconds(max(0, life - Date().timeIntervalSince(born))))
+            try? await Task.sleep(for: .seconds(max(0, life + Self.slack - Date().timeIntervalSince(born))))
             if !Task.isCancelled { done = true }
         }
     }

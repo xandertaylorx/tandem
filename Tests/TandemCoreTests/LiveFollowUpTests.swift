@@ -16,6 +16,7 @@ final class LiveFollowUpTests: XCTestCase {
         }
         func has(_ c: [Command], _ test: (Command) -> Bool) -> Bool { c.contains(where: test) }
         func chart(_ c: [Command]) -> Bool { has(c) { if case .chart(let p, _) = $0 { return p.count > 3 }; return false } }
+        func fig(_ kinds: String...) -> ([Command]) -> Bool { { c in has(c) { if case .figure(let f) = $0 { return kinds.contains { f.line.hasPrefix($0 + " ") } }; return false } && !has(c) { if case .area = $0 { return true }; if case .prose = $0 { return true }; return false } } }
         func grid(_ c: [Command], _ test: ([[String]]) -> Bool) -> Bool { has(c) { if case .cells(let r) = $0 { return test(r) }; return false } }
         func boxes(_ c: [Command]) -> Bool {
             c.filter { if case .drag = $0 { return true }; return false }.count > 1 && c.filter { if case .type = $0 { return true }; return false }.count > 1 && !has(c, \.floats)
@@ -30,6 +31,14 @@ final class LiveFollowUpTests: XCTestCase {
             ("pound", [("Sketch about the Great British pound compared to the US dollar since 2001.", page, chart),
                        ("Add actual figures." + board("GBP vs USD since 2001"), page, { c in chart(c) || has(c) { if case .card = $0 { return true }; if case .done = $0 { return true }; return false } })]),
             ("costs", [("draw me a graph of rent 900, food 300, travel 140 and fun 85", page, chart)]),
+            ("pie", [("Plot a pie chart about the US GDP.", page, fig("pie")),
+                     ("Now do it as bars." + "\n" + OnShow.board("US GDP by sector", drawn: "pie Services 77% | Industry 18% | Government 4% | Farming 1%"), page, { has($0) { if case .chart(_, true) = $0 { return true }; return false } })]),
+            ("lines", [("Show me UK and France population since 1980 on a graph.", page, fig("lines", "groups"))]),
+            ("time", [("Draw a timeline of the space race.", page, fig("timeline"))]),
+            ("versus", [("Compare renting and buying a house, on the screen.", page, fig("versus", "table"))]),
+            ("mind", [("Make a mind map for planning a birthday party.", page, fig("mind"))]),
+            ("venn", [("Sketch a Venn diagram of cats and dogs.", page, fig("venn"))]),
+            ("table", [("Put a table on screen of the four biggest planets with their size and number of moons.", page, fig("table"))]),
             ("white", [("draw on here, like make a whiteboard about how AI models are made\n" + Whiteboard.note, white, boxes)]),
             ("list", [("Sketch a Christmas list on screen with Ann: chocolate, and Bob: a scarf. Then I'll say some things and you can add to it.", page, { c in card(c) { $0.count >= 2 } && !has(c) { if case .flow = $0 { return true }; return false } }),
                       ("Let's add a film poster for Bob." + "\n" + OnShow.list("Christmas list", ["Ann: chocolate", "Bob: a scarf"], place: "right"), "Presents",

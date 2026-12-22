@@ -205,7 +205,7 @@ public enum Instant {
         for verb in ["close", "clear", "remove", "hide", "delete", "get rid of", "dismiss"] {
             for thing in ["it", "that", "this", "that one", "them", "those"] { out.insert("\(verb) \(thing)") }
             for lead in ["the ", "that ", "this ", "your ", ""] {
-                for thing in ["drawing", "drawings", "diagram", "sketch", "chart", "graph", "card", "picture", "board", "grid", "game"] { out.insert("\(verb) \(lead)\(thing)") }
+                for thing in ["drawing", "drawings", "diagram", "sketch", "chart", "graph", "pie chart", "bar chart", "line chart", "timeline", "table", "mind map", "card", "picture", "board", "grid", "game"] { out.insert("\(verb) \(lead)\(thing)") }
             }
         }
         return out

@@ -178,7 +178,8 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private static let phrases = ["Tandem", "Photo Booth", "rock paper scissors", "show grid", "click grid", "grid back", "show numbers",
-                                  "select text", "watch for text", "close this tab", "sketch me a"]
+                                  "select text", "watch for text", "close this tab", "sketch me a",
+                                  "bar chart", "pie chart", "line chart", "sketch a chart", "make a chart", "timeline", "mind map", "diagram"]
 
     private func heard(_ text: String) {
         partial = text

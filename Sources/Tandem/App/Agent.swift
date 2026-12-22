@@ -496,7 +496,9 @@ final class Agent: ObservableObject {
             if eyesOn == now.map.bundleID, !eyesOn.isEmpty { now.needsEyes = true }
             let picture = settings.pictures != .never && seesImages && (wantPicture || watched || now.needsEyes)
             var images: [Data] = []
-            if picture, let current = observer.stream.jpeg(size: now.map.size) {
+            let camera = observer.stream, wanted = now.map.size
+            // Squeezing a picture takes a few frames, which is long enough to see a drawing stutter.
+            if picture, let current = await Task.detached(priority: .userInitiated, operation: { camera.jpeg(size: wanted) }).value {
                 let local = settings.provider.isLocal
                 images = observer.stream.frames(since: since, limit: burst ? (local ? 3 : 6) : (local ? 1 : 3)) + [current]
                 if images.count > 1 { note += String(format: "\nPICTURES: %d, from the last %.1f seconds.", images.count, CFAbsoluteTimeGetCurrent() - since) }
@@ -879,6 +881,10 @@ final class Agent: ObservableObject {
         case .chart(let data, let bars):
             if overlay.model.board == nil { overlay.endSketch(); await overlay.board("", in: stage(now)) }
             overlay.chart(data, bars: bars)
+            return .proceed
+        case .figure(let f):
+            if overlay.model.board == nil { overlay.endSketch(); await overlay.board("", in: stage(now)) }
+            overlay.figure(f)
             return .proceed
         case .cells(let rows):
             if overlay.model.board == nil { overlay.endSketch(); await overlay.board("", in: stage(now)) }

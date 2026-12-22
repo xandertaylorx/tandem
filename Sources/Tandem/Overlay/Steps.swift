@@ -30,7 +30,7 @@ struct StepDropView: View {
     @Environment(\.moment) private var moment
 
     var body: some View {
-        Clock(born: drop.born, life: StepDrop.wait + InkStep.life, rate: 60, animate: animate) { t in face(t, 0, age: t) }
+        Clock(born: drop.born, life: StepDrop.wait + InkStep.life, animate: animate) { t in face(t, 0, age: t) }
             .opacity(drop.passed == nil ? 1 : 0)
             .overlay(alignment: .topLeading) {
                 if let passed = drop.passed {

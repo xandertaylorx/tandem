@@ -77,6 +77,7 @@ struct BubbleView: View {
     /// Fixes the moment shown, for pictures.
     var moment: Double?
     @State private var finished = false
+    @State private var start = Start()
     private var fill: Color { Color(nsColor: Look.tone(bubble.dark ? 0x1F1E1D : 0xFAF9F5)) }
     private var text: Color { Color(nsColor: Look.tone(bubble.dark ? 0xFAF9F5 : 0x141413)) }
     @Environment(\.accessibilityReduceMotion) private var still
@@ -84,13 +85,14 @@ struct BubbleView: View {
     private static let settle = 0.55
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: finished || !animate)) { t in
+        TimelineView(.animation(paused: finished || !animate)) { t in
+            let _ = Beat.tick(t.date)
             let rest = bubble.typing + Self.settle
-            face(finished || !animate && moment == nil ? rest : min(rest, max(0, moment ?? t.date.timeIntervalSince(bubble.started))))
+            face(finished || !animate && moment == nil ? rest : min(rest, max(0, moment ?? start.since(bubble.started, t.date))))
         }
         .transition(.asymmetric(insertion: .identity, removal: .scale(scale: 0.7).combined(with: .opacity)))
         .task(id: bubble.id) {
-            try? await Task.sleep(for: .seconds(bubble.typing + Self.settle))
+            try? await Task.sleep(for: .seconds(bubble.typing + Self.settle + Start.slack))
             if !Task.isCancelled { finished = true }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(bubble.text)

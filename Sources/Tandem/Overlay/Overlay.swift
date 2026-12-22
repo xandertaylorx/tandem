@@ -26,20 +26,19 @@ struct Mark: Identifiable, Equatable {
     /// The sketch or diagram it is part of.
     var sketch: UUID?
     var tone = Tone()
-    /// Figures are joined by straight lines. A curve would invent values in between.
-    var straight = false
-    /// The bars of a chart, rising out of the base they share. The points are their tops, then one on the zero line.
-    var pool = false
-    /// For a value, how tall its bar is. It is carried up on top of it.
-    var carried: CGFloat?
-    /// A point on a line chart.
-    var dot = false
+    /// A chart or figure, drawn as one.
+    var plot: Plot?
+    /// Where it was when it was drawn. It glides from there as what it is on moves.
+    var home = CGRect.zero
     /// When it was first shown. It is drawn once, however often it moves or is covered and uncovered.
     var born = Date()
     /// How long after the rest of its diagram it appears.
     var delay = 0.0
     /// For a circle, the room between it and its neighbours.
     var gap: CGFloat?
+
+    /// The same, where it was drawn.
+    var still: Mark { var m = self; m.rect = home; return m }
 
     /// Everything it covers, which for a circle is more than what it goes round.
     var reach: CGRect { kind == .circle && sketch == nil ? Ring.bounds(rect, gap: gap) : rect }
@@ -225,7 +224,7 @@ final class Overlay {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
         let s = Splash(kind: kind)
         model.splashes.append(s)
-        Task { try? await Task.sleep(for: .seconds(s.life + 0.1)); model.splashes.removeAll { $0.id == s.id } }
+        Task { try? await Task.sleep(for: .seconds(s.life + Clock<EmptyView>.slack + 0.1)); model.splashes.removeAll { $0.id == s.id } }
         return s.id
     }
 
@@ -382,7 +381,7 @@ final class Overlay {
     /// What the model needs to know about its own drawings, which are not in the map.
     var shown: String? {
         if let s = model.sketches.last { return OnShow.sketch(s.name) }
-        if let b = model.board { return OnShow.board(b.title, steps: steps?.0 ?? [], notes: b.notes) }
+        if let b = model.board { return OnShow.board(b.title, steps: steps?.0 ?? [], notes: b.notes, drawn: b.shows) }
         if let p = model.pins.values.first(where: { !$0.points.isEmpty }) { return OnShow.list(p.text, p.points, place: p.place.rawValue) }
         return nil
     }
@@ -483,6 +482,7 @@ final class Overlay {
         // Each person or control wears one badge at a time.
         if kind == .tag, let anchor { model.marks.removeAll { $0.kind == .tag && $0.anchor == anchor } }
         var mark = Mark(kind: kind, rect: rect, text: text, color: pen, background: paper, anchor: anchor, width: width)
+        mark.home = rect
         mark.scale = Words.scale(bounds(rect).width)
         mark.sketch = canvas?.id ?? openBoard?.id
         if let canvas { mark.width *= canvas.rect.width / 400 }
@@ -504,7 +504,7 @@ final class Overlay {
         Task {
             let found = await stream.follow(rect, since: seen ?? CFAbsoluteTimeGetCurrent())
             guard let i = model.marks.firstIndex(where: { $0.id == id }) else { return }
-            if let found { trackers[id] = found.tracker; model.marks[i].rect = found.rect }
+            if let found { trackers[id] = found.tracker; model.marks[i].rect = found.rect; model.marks[i].home = found.rect }
             model.marks[i].hidden = false
             // The pen set off when it was asked for, so finding it is part of the journey.
             model.marks[i].delay = max(0, model.marks[i].delay - Date().timeIntervalSince(model.marks[i].born))
@@ -636,6 +636,7 @@ final class Overlay {
         drawingBoard = true
         model.marks.removeAll { $0.sketch == b.id }
         steps = (names, kind)
+        model.board?.shows = ""
         // Step, line, step, line. A long one goes quicker, so it is never waited for.
         let wave = min(0.2, 1.6 / Double(max(1, names.count)))
         for (i, name) in names.enumerated() {
@@ -667,6 +668,7 @@ final class Overlay {
         guard let b = model.board else { return nil }
         drawingBoard = true
         steps = nil
+        model.board?.shows = ""
         model.marks.removeAll { $0.sketch == b.id }
         fit(size, on: bounds(b.area))
         return model.board
@@ -679,80 +681,35 @@ final class Overlay {
     }
 
     /// Words centred on a point of the board.
-    private func words(_ text: String, _ p: CGPoint, scale: CGFloat, after: Double = 0, carried: CGFloat? = nil, on b: Board) {
+    private func words(_ text: String, _ p: CGPoint, scale: CGFloat, on b: Board) {
         let size = Words.size(text, .note, scale)
         var m = Mark(kind: .note, rect: CGRect(origin: p, size: .zero), text: text, color: pen)
         m.scale = scale
-        m.delay = after
-        m.carried = carried
         m.label = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
         put(m, on: b)
     }
 
     /// Figures drawn to scale, each with its value beside it. Needs a board.
     func chart(_ data: [ChartPoint], bars: Bool) {
-        guard let k = model.board?.scale, data.count > 1, let b = fill(CGSize(width: 470 * k, height: 250 * k)) else { return }
-        let wide = min(54 * k, (b.inside.width - 52 * k) / CGFloat(data.count) * 0.68), foot = bars ? BarPool.foot(wide) : 0
-        // Room for the values of what hangs below zero.
-        let under = bars && data.contains { $0.value < 0 } ? 20 * k : 0
-        let plot = CGRect(x: b.inside.minX + 26 * k, y: b.inside.minY + 30 * k, width: b.inside.width - 52 * k, height: b.inside.height - 66 * k - foot - under)
-        let values = data.map(\.value), low = values.min()!, high = values.max()!, spread = high - low
-        let bottom = bars ? min(0, low) : spread == 0 ? low - 1 : low - spread * 0.12, top = bars ? max(0, high) : spread == 0 ? high + 1 : high
-        func y(_ v: Double) -> CGFloat { plot.maxY - plot.height * CGFloat((v - bottom) / max(top - bottom, .leastNonzeroMagnitude)) }
-        // Years are spaced by how far apart they are.
-        let years = data.compactMap { Double($0.label) }, timed = !bars && years.count == data.count && zip(years, years.dropFirst()).allSatisfy(<)
-        let each = plot.width / CGFloat(data.count)
-        let xs = data.indices.map { i in
-            bars ? plot.minX + each * (CGFloat(i) + 0.5) : timed ? plot.minX + plot.width * CGFloat((years[i] - years[0]) / (years.last! - years[0]))
-                : plot.minX + plot.width * CGFloat(i) / CGFloat(data.count - 1)
-        }
-        // The base lies just under zero, so what is below zero hangs from the far side of it.
-        let points = data.indices.map { CGPoint(x: xs[$0], y: y(values[$0]) + (values[$0] < 0 ? foot : 0)) }, base = bars ? y(0) : plot.maxY
-        if !bars { put(Mark(kind: nil, rect: CGRect(x: b.inside.minX, y: base, width: b.inside.width, height: 0),
-                 points: [CGPoint(x: b.inside.minX, y: base), CGPoint(x: b.inside.maxX, y: base)], color: Palette.quiet, width: 1.2), on: b) }
-        // When the pen reaches each point of a line.
-        var gone = [CGFloat(0)]
-        for (p, q) in zip(points, points.dropFirst()) { gone.append(gone.last! + hypot(q.x - p.x, q.y - p.y)) }
-        let passing = gone.map { g in (0...100).map { Double($0) / 100 }.first { Wet.pen($0) >= Double(g / max(1, gone.last!)) - 0.001 }! * MarkView.chartTime }
-        if bars {
-            let ys = points.map(\.y) + [base, base + foot]
-            var all = Mark(kind: nil, rect: CGRect(x: plot.minX, y: ys.min()!, width: plot.width, height: ys.max()! - ys.min()!),
-                           points: points + [CGPoint(x: plot.minX, y: base)], color: pen, width: wide)
-            all.pool = true
-            put(all, on: b)
-        } else {
-            var line = Mark(kind: nil, rect: CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height), points: points, color: pen, width: 3.4 * k)
-            line.straight = true
-            put(line, on: b)
-            for (p, after) in zip(points, passing) {
-                var dot = Mark(kind: nil, rect: CGRect(x: p.x, y: p.y, width: 0, height: 0), points: [p], color: pen, width: 9.5 * k)
-                dot.dot = true
-                dot.delay = after
-                put(dot, on: b)
-            }
-        }
-        // Values go above a point, or under it at the bottom of a dip. Names go along the bottom, as many as fit.
-        var used: [CGRect] = []
-        let small = 0.86 * k, trail = bars ? [] : Layout.trail(points, width: 3)
-        for (i, d) in data.enumerated() {
-            let size = Words.size(d.text, .note, small), p = points[i]
-            let dip = bars ? values[i] < 0 : i > 0 && i < data.count - 1 && values[i] < values[i - 1] && values[i] < values[i + 1]
-            let beside = size.width / 2 + 2 * k, up = dip ? 1.0 : -1.0
-            let spots = [CGPoint(x: p.x, y: p.y + up * 17 * k), CGPoint(x: p.x, y: p.y - up * 17 * k), CGPoint(x: p.x + beside, y: p.y - 9 * k), CGPoint(x: p.x - beside, y: p.y - 9 * k)]
-            func box(_ c: CGPoint) -> CGRect { CGRect(x: c.x - size.width / 2 + 6, y: c.y - size.height / 2 + 4, width: size.width - 12, height: size.height - 8) }
-            let free = spots.prefix(bars ? 2 : 4).filter { s in !used.contains { $0.intersects(box(s)) } && (box(s).maxY < base || bars) }
-            guard let spot = free.first(where: { s in !trail.contains { $0.intersects(box(s)) } }) ?? free.first else { continue }
-            used.append(box(spot))
-            words(d.text, spot, scale: small, after: 0.2 + (bars ? BarPool.gap * Double(i) : passing[i]), carried: bars ? base + (dip ? foot : 0) - p.y : nil, on: b)
-        }
-        var named: [CGRect] = []
-        for i in [data.count - 1] + Array(0..<data.count - 1) {
-            let size = Words.size(data[i].label, .note, small)
-            let r = CGRect(x: xs[i] - size.width / 2 + 7, y: 0, width: size.width - 14, height: 1)
-            if named.contains(where: { $0.insetBy(dx: -4, dy: 0).intersects(r) }) { continue }
-            named.append(r)
-            words(data[i].label, CGPoint(x: xs[i], y: plot.maxY + foot + under + 18 * k), scale: small, on: b)
-        }
+        guard let k = model.board?.scale, data.count > 1 else { return }
+        show(bars ? .bars(data, k) : .lines([Series(name: "", points: data)], k),
+             "\(bars ? "bars" : "chart") " + data.map { "\($0.label) \($0.text)" }.joined(separator: " | "))
+    }
+
+    func figure(_ f: Figure) {
+        guard let k = model.board?.scale else { return }
+        show(.of(f, k), f.line)
+    }
+
+    private func show(_ plot: Plot, _ line: String) {
+        guard let b = fill(plot.size) else { return }
+        // Lined up with the title.
+        var m = Mark(kind: nil, rect: CGRect(origin: CGPoint(x: b.area.minX + b.pad, y: b.inside.minY), size: b.inside.size), color: pen)
+        m.plot = plot
+        m.plot?.finish()
+        m.filled = true
+        model.board?.shows = line
+        put(m, on: b)
     }
 
     /// Rows of squares: noughts and crosses, or a small table. The app keeps everything inside its square. Needs a board.
@@ -1069,7 +1026,7 @@ final class Overlay {
     private var lastReposition = Date.distantPast
     private func reposition() {
         let anchored = model.marks.compactMap { m in m.anchor.flatMap { a in ax.element(a).map { (m.id, $0) } } }
-        guard !anchored.isEmpty, !repositioning, Date().timeIntervalSince(lastReposition) > 0.09 else { return }
+        guard !anchored.isEmpty, !repositioning, Date().timeIntervalSince(lastReposition) > 0.03 else { return }
         lastReposition = Date()
         repositioning = true
         Task {
@@ -1078,7 +1035,10 @@ final class Overlay {
                 guard let i = model.marks.firstIndex(where: { $0.id == id }) else { continue }
                 let gone = frame == nil || frame!.width < 1
                 if model.marks[i].hidden != gone { model.marks[i].hidden = gone }
-                if let frame, !gone, model.marks[i].rect != frame { model.marks[i].rect = frame }
+                if let frame, !gone, model.marks[i].rect != frame {
+                    if model.marks[i].home.size != frame.size { model.marks[i].home = frame }
+                    model.marks[i].rect = frame
+                }
             }
             repositioning = false
         }
@@ -1164,8 +1124,12 @@ struct OverlayView: View {
                 }
             }
             ForEach(model.marks.filter { !$0.hidden }) { m in
-                MarkView(mark: m, rect: local(m.rect), points: m.points.map(local), bounds: size,
+                // What follows something on the screen is drawn once and then slides, rather than being drawn again at every step.
+                let slides = m.sketch == nil && m.points.isEmpty && m.home.size == m.rect.size
+                let by = slides ? CGSize(width: m.rect.minX - m.home.minX, height: m.rect.minY - m.home.minY) : .zero
+                MarkView(mark: slides ? m.still : m, rect: local(slides ? m.home : m.rect), points: m.points.map(local), bounds: size,
                          place: m.sketch == nil ? .screen : m.sketch == model.board?.id ? .board(dark: model.board!.dark) : .sketch, animate: animate)
+                    .offset(by).animation(animate ? .linear(duration: 0.07) : nil, value: by)
             }
             ForEach(model.marks.filter { !$0.hidden && $0.sketch == nil && $0.id == model.hovered }) { m in
                 let b = local(Overlay.closeButton(m.reach))
