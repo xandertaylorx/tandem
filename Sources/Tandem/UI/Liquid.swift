@@ -11,9 +11,7 @@ struct Liquid: View {
 
     var body: some View {
         Canvas { g, size in
-            g.addFilter(.alphaThreshold(min: 0.5, color: color))
-            g.addFilter(.blur(radius: softness))
-            g.drawLayer { layer in
+            Wet.join(g, color, blur: softness) { layer in
                 for p in parts {
                     switch p {
                     case .drop(let c, let r) where r > 0.3:

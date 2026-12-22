@@ -234,12 +234,7 @@ struct MarkView: View {
     let bounds: CGSize
     let place: Place
     let animate: Bool
-    @State private var progress: CGFloat
-
-    init(mark: Mark, rect: CGRect, points: [CGPoint], bounds: CGSize, place: Place, animate: Bool) {
-        self.mark = mark; self.rect = rect; self.points = points; self.bounds = bounds; self.place = place; self.animate = animate
-        _progress = State(initialValue: animate ? 0 : 1)
-    }
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var onScreen: Bool { if case .screen = place { return true }; return false }
     private var inSketch: Bool { if case .sketch = place { return true }; return false }
@@ -247,55 +242,71 @@ struct MarkView: View {
     private var paper: RGB { night ? Palette.night : Palette.ivory }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            switch mark.kind {
-            case .circle: ink(Ring(rect: rect.insetBy(dx: -10, dy: -8)))
-            case .box: ink(Path(roundedRect: rect.insetBy(dx: -6, dy: -6), cornerRadius: 9, style: .continuous))
-            case .underline: ink(Path { p in
-                // A pen never goes quite straight.
-                p.move(to: CGPoint(x: rect.minX, y: rect.maxY + 5))
-                p.addCurve(to: CGPoint(x: rect.maxX, y: rect.maxY + 4), control1: CGPoint(x: rect.minX + rect.width * 0.35, y: rect.maxY + 2),
-                           control2: CGPoint(x: rect.minX + rect.width * 0.7, y: rect.maxY + 7))
-            })
-            case .highlight:
-                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(mark.color).opacity(0.3))
-                    .frame(width: (rect.width + 10) * progress, height: rect.height + 6).offset(x: rect.minX - 5, y: rect.minY - 3)
-            case .arrow:
-                let e = Arrow.ends(rect, in: CGRect(origin: .zero, size: bounds))
-                ink(Arrow(tip: e.tip, tail: e.tail, bend: CGPoint(x: (e.tip.x + e.tail.x) / 2, y: e.tip.y)))
-            case .oval: solid(Hand.oval(rect, seed: seed))
-            case .rect: solid(inSketch ? Hand.box(rect, seed: seed) : Path(roundedRect: rect, cornerRadius: min(12, rect.height / 3), style: .continuous))
-            case .tag:
-                Text(mark.text).font(Font(Words.serif(15 * mark.scale, .semibold))).foregroundStyle(Color(mark.tone.words)).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 12).padding(.vertical, 5).background(Paper(color: mark.tone.plate, radius: 14))
-                    .position(x: rect.midX, y: max(22, rect.minY - (mark.anchor == nil ? 0 : rect.height * 0.35) - 20)).opacity(Double(progress))
-            case .note, .write: EmptyView()
-            case nil:
-                if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero)) }
-                else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bend: points.count > 2 ? points[1] : nil)) }
-                else if mark.straight { ink(Path { $0.addLines(points) }) }
-                else { ink(Smooth(points: points)) }
-            }
-            words
+        Clock(born: mark.born, life: max(0.4, Poured.rest(time)), animate: animate && !still) { t in
+            ZStack(alignment: .topLeading) { drawing(t); words(t) }
         }
-        .onAppear { if animate { withAnimation(.easeOut(duration: mark.kind == nil && !mark.filled ? min(0.6, 0.18 + Double(points.count) * 0.015) : 0.34)) { progress = 1 } } }
         .accessibilityElement(children: .combine)
+    }
+
+    /// How long the pen takes.
+    private var time: Double {
+        switch mark.kind {
+        case .circle, .box: return 0.8
+        case .underline, .arrow: return 0.6
+        case nil: return min(0.6, 0.18 + Double(points.count) * 0.015)
+        default: return 0.34
+        }
+    }
+
+    /// Things that are not drawn with a pen fade or slide in.
+    private func arrived(_ t: Double) -> CGFloat { CGFloat(Wet.out(t / 0.34)) }
+
+    @ViewBuilder private func drawing(_ t: Double) -> some View {
+        switch mark.kind {
+        case .circle: ink(Ring(rect: rect, gap: mark.gap).path(in: .zero), t)
+        case .box: ink(Path(roundedRect: rect.insetBy(dx: -6, dy: -6), cornerRadius: 9, style: .continuous), t)
+        case .underline: ink(Path { p in
+            // A pen never goes quite straight.
+            p.move(to: CGPoint(x: rect.minX, y: rect.maxY + 5))
+            p.addCurve(to: CGPoint(x: rect.maxX, y: rect.maxY + 4), control1: CGPoint(x: rect.minX + rect.width * 0.35, y: rect.maxY + 2),
+                       control2: CGPoint(x: rect.minX + rect.width * 0.7, y: rect.maxY + 7))
+        }, t)
+        case .highlight:
+            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(mark.color).opacity(0.3))
+                .frame(width: (rect.width + 10) * arrived(t), height: rect.height + 6).offset(x: rect.minX - 5, y: rect.minY - 3)
+        case .arrow:
+            let e = Arrow.ends(rect, in: CGRect(origin: .zero, size: bounds))
+            ink(Arrow(tip: e.tip, tail: e.tail, bend: CGPoint(x: (e.tip.x + e.tail.x) / 2, y: e.tip.y)).path(in: .zero), t)
+        case .oval: solid(Hand.oval(rect, seed: seed), t)
+        case .rect: solid(inSketch ? Hand.box(rect, seed: seed) : Path(roundedRect: rect, cornerRadius: min(12, rect.height / 3), style: .continuous), t)
+        case .tag:
+            Text(mark.text).font(Font(Words.serif(15 * mark.scale, .semibold))).foregroundStyle(Color(mark.tone.words)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).padding(.vertical, 5).background(Paper(color: mark.tone.plate, radius: 14))
+                .position(x: rect.midX, y: max(22, rect.minY - (mark.anchor == nil ? 0 : rect.height * 0.35) - 20)).opacity(Double(arrived(t)))
+        case .note, .write: EmptyView()
+        case nil:
+            if mark.filled { solid(Smooth(points: points, closed: true).path(in: .zero), t) }
+            else if mark.pointed, points.count > 1 { ink(Arrow(tip: points[points.count - 1], tail: points[0], bend: points.count > 2 ? points[1] : nil).path(in: .zero), t) }
+            else if mark.straight { ink(Path { $0.addLines(points) }, t) }
+            else { ink(Smooth(points: points).path(in: .zero), t) }
+        }
     }
 
     /// The same drawing always wobbles the same way.
     private var seed: Double { Double(rect.width * 0.37 + rect.height * 0.71).truncatingRemainder(dividingBy: 6.28) }
 
     /// A soft light edge keeps a line visible on anything dark or busy, and disappears on white.
-    private func ink<S: Shape>(_ s: S) -> some View {
-        let shape = s.trim(from: 0, to: progress), faint = !onScreen && mark.color.contrast(paper) < 1.35
-        return ZStack {
-            if onScreen { shape.stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: mark.width + 2.5, lineCap: .round, lineJoin: .round)).shadow(color: .black.opacity(0.25), radius: 2, y: 0.5) }
-            shape.stroke(Color(faint ? Palette.quiet : mark.color), style: StrokeStyle(lineWidth: mark.width, lineCap: .round, lineJoin: .round))
+    @ViewBuilder private func ink(_ path: Path, _ t: Double) -> some View {
+        let color = Color(!onScreen && mark.color.contrast(paper) < 1.35 ? Palette.quiet : mark.color)
+        if inSketch {
+            path.trimmedPath(from: 0, to: Wet.out(t / time, 2)).stroke(color, style: StrokeStyle(lineWidth: mark.width, lineCap: .round, lineJoin: .round))
+        } else {
+            Poured(path: path, color: color, width: mark.width * (onScreen ? 4 / 3 : 1) * (mark.kind == .circle ? min(1.6, max(1, rect.height / 40)) : 1), t: t, time: time, halo: onScreen)
         }
     }
 
     /// In a sketch, flat colour with an ink outline, like a picture book. In a diagram, a light tint with an edge of the same colour.
-    private func solid(_ s: Path) -> some View {
+    private func solid(_ s: Path, _ t: Double) -> some View {
         let plain = mark.color.contrast(paper) < 1.2
         let fill = inSketch ? mark.color : mark.color.mixed(paper, plain ? 0 : night ? 0.72 : 0.8)
         let edge = inSketch ? Palette.ink : plain ? Palette.quiet : mark.color
@@ -309,10 +320,10 @@ struct MarkView: View {
                         .frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
                 }
             }
-            .opacity(Double(progress))
+            .opacity(Double(arrived(t)))
     }
 
-    @ViewBuilder private var words: some View {
+    @ViewBuilder private func words(_ t: Double) -> some View {
         if let l = mark.label, !mark.text.isEmpty {
             let bare = !onScreen && mark.background == nil || onScreen && mark.tone.bare && mark.background == nil
             let back = mark.background ?? mark.tone.plate
@@ -324,7 +335,7 @@ struct MarkView: View {
                 .padding(.horizontal, Words.pad.width).padding(.vertical, Words.pad.height)
                 .frame(width: l.width, height: l.height, alignment: .leading)
                 .background { if !bare { Paper(color: back, radius: 12) } }
-                .offset(x: rect.minX + l.minX, y: rect.minY + l.minY).opacity(Double(progress))
+                .offset(x: rect.minX + l.minX, y: rect.minY + l.minY).opacity(Double(arrived(t)))
         }
     }
 }
@@ -381,17 +392,34 @@ struct Smooth: Shape {
     }
 }
 
-/// Goes round once and a little further, the way a pen does. Long, thin things get rounded ends, so the ring hugs a row or a sentence.
+/// A loose oval, as a brush would do it: it starts at the upper left, goes round once and passes its own start a little higher.
 struct Ring: Shape {
     let rect: CGRect
-    func path(in _: CGRect) -> Path {
-        if rect.width > rect.height * 2.4 { return Path(roundedRect: rect, cornerRadius: rect.height / 2) }
-        let r = rect.insetBy(dx: -rect.width * 0.09, dy: -rect.height * 0.11)
-        return Smooth(points: (0...44).map { i in
-            let t = Double(i) / 44, a = -1.9 + t * (2 * .pi + 0.38), k = 0.975 + 0.05 * t
-            return CGPoint(x: r.midX + cos(a) * r.width / 2 * k, y: r.midY + sin(a) * r.height / 2 * k)
-        }).path(in: .zero)
+    /// How far away the nearest thing above or below is, so the line does not run through its words.
+    var gap: CGFloat?
+
+    static func points(_ rect: CGRect, gap: CGFloat? = nil) -> [CGPoint] {
+        // Long rows get less extra width, or the oval would run far past them.
+        let long = rect.width > rect.height * 2.4
+        let rx = rect.width / 2 + (long ? max(12, rect.height * 0.7) : max(8, rect.width * 0.16))
+        let ry = rect.height / 2 + min(long ? max(7, rect.height * 0.32) : max(7, rect.height * 0.2), max(4, (gap ?? 1000) + 1))
+        // The ends of a long row stay inside only if the oval is a little squarer.
+        let square = long ? min(3.4, 2 + (rect.width / max(1, rect.height) - 2.4) * 0.11) : 2
+        func bend(_ v: Double) -> Double { pow(abs(v), 2 / square) * (v < 0 ? -1 : 1) }
+        let lift = ry * 0.11, n = 140
+        return (0...n).map { i in
+            let s = Double(i) / Double(n), a = -2.6 + 2 * .pi * 1.08 * s
+            return CGPoint(x: rect.midX + bend(cos(a)) * rx * (1 + 0.035 * sin(Double(i) / 9)),
+                           y: rect.midY + bend(sin(a)) * ry * (1 + 0.05 * cos(Double(i) / 13)) - lift * s)
+        }
     }
+
+    /// Everything the line touches.
+    static func bounds(_ rect: CGRect, gap: CGFloat? = nil) -> CGRect {
+        points(rect, gap: gap).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -3.5, dy: -3.5)
+    }
+
+    func path(in _: CGRect) -> Path { Smooth(points: Self.points(rect, gap: gap)).path(in: .zero) }
 }
 
 struct Arrow: Shape {

@@ -21,6 +21,15 @@ import TandemCore
 ///   --ui-shots <folder> [--panel-only]  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
 enum DevTools {
+    /// Pictures side by side, four to a row.
+    static func sheet(_ shots: [CGImage]) -> CGImage? {
+        guard shots.count > 1, let f = shots.first else { return shots.first }
+        let across = min(shots.count, f.width > f.height * 2 ? 2 : 4), rows = (shots.count + across - 1) / across, w = f.width, h = f.height
+        let c = CGContext(data: nil, width: w * across, height: h * rows, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        for (i, s) in shots.enumerated() { c?.draw(s, in: CGRect(x: i % across * w, y: (rows - 1 - i / across) * h, width: w, height: h)) }
+        return c?.makeImage()
+    }
+
     static func run(_ args: [String], _ app: AppDelegate) -> Bool {
         guard let mode = args.first else { return false }
         func value(_ i: Int) -> String? { args.indices.contains(i) ? args[i] : nil }
@@ -158,9 +167,21 @@ enum DevTools {
                 bubble.dark = o.suits(dark: bubble.rect, picture)
                 o.model.bubble = bubble
             }
-            let sharp = ImageRenderer(content: page(value(4).flatMap(Double.init)))
-            sharp.scale = 2
-            guard let image = sharp.cgImage,
+            // Several moments, separated by commas, become a strip cropped to what was drawn.
+            let moments = (value(4) ?? "").split(separator: ",").compactMap { Double($0) }
+            var shots: [CGImage] = []
+            for m in moments.isEmpty ? [nil] : moments.map(Optional.some) {
+                let sharp = ImageRenderer(content: page(m).environment(\.moment, m))
+                sharp.scale = 2
+                if let i = sharp.cgImage { shots.append(i) }
+            }
+            if shots.count > 1 {
+                let all = o.model.marks.map { m in m.label.map { m.reach.union($0.offsetBy(dx: m.rect.minX, dy: m.rect.minY)) } ?? m.reach } + (o.model.board.map { [$0.area] } ?? [])
+                    + (o.model.bubble.map { [$0.rect] } ?? []) + o.extent
+                let crop = all.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -50, dy: -50).intersection(b).offsetBy(dx: -b.minX, dy: -b.minY)
+                shots = shots.compactMap { $0.cropping(to: CGRect(x: crop.minX * 2, y: crop.minY * 2, width: crop.width * 2, height: crop.height * 2)) }
+            }
+            guard let image = Self.sheet(shots),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return false }
             try? png.write(to: URL(fileURLWithPath: target))
             print("drew \(o.model.marks.count) marks, \(o.model.pins.count) cards, skipped \(skipped)")

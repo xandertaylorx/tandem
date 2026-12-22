@@ -28,6 +28,13 @@ struct Mark: Identifiable, Equatable {
     var tone = Tone()
     /// Figures are joined by straight lines. A curve would invent values in between.
     var straight = false
+    /// When it was first shown. It is drawn once, however often it moves or is covered and uncovered.
+    var born = Date()
+    /// For a circle, the room between it and its neighbours.
+    var gap: CGFloat?
+
+    /// Everything it covers, which for a circle is more than what it goes round.
+    var reach: CGRect { kind == .circle && sketch == nil ? Ring.bounds(rect, gap: gap) : rect }
 }
 
 struct Big: Equatable { let id = UUID(); var text: String; var area: CGRect; var color: RGB; var background: RGB? }
@@ -170,7 +177,7 @@ final class Overlay {
     /// Everything Tandem has put on the screen that a reply must not hide, and the mouse pointer.
     private func solid() -> [CGRect] {
         var out = model.marks.filter { !$0.hidden }.flatMap { m -> [CGRect] in
-            (m.kind == nil && !m.filled ? Layout.trail(m.points, width: m.width) : [m.rect]) + (m.label.map { [$0.offsetBy(dx: m.rect.minX, dy: m.rect.minY)] } ?? [])
+            (m.kind == nil && !m.filled ? Layout.trail(m.points, width: m.width) : [m.reach]) + (m.label.map { [$0.offsetBy(dx: m.rect.minX, dy: m.rect.minY)] } ?? [])
         }
         if let subject { out.append(subject) }
         if let panel = panelFrame() { out.append(panel) }
@@ -365,6 +372,7 @@ final class Overlay {
         mark.scale = Words.scale(bounds(rect).width)
         mark.sketch = canvas?.id ?? openBoard?.id
         if let canvas { mark.width *= canvas.rect.width / 400 }
+        if kind == .circle { mark.gap = gap(beside: rect) }
         if !text.isEmpty, ![.tag, .oval, .rect].contains(kind) { mark.label = room(for: mark) }
         model.marks.append(mark)
         if mark.sketch != nil { return }
@@ -380,10 +388,17 @@ final class Overlay {
             guard let i = model.marks.firstIndex(where: { $0.id == id }) else { return }
             if let found { trackers[id] = found.tracker; model.marks[i].rect = found.rect }
             model.marks[i].hidden = false
+            model.marks[i].born = Date()
         }
     }
 
     // MARK: Finding room for words
+
+    /// How far it is to the nearest control above or below.
+    private func gap(beside r: CGRect) -> CGFloat? {
+        controls.filter { $0.maxX > r.minX + 2 && $0.minX < r.maxX - 2 }
+            .compactMap { c in c.minY >= r.maxY - 2 ? c.minY - r.maxY : c.maxY <= r.minY + 2 ? r.minY - c.maxY : nil }.min().map { max(0, $0) }
+    }
 
     private func bounds(_ r: CGRect) -> CGRect {
         CGDisplayBounds(Displays.holding(r.width > 0 ? r : r.insetBy(dx: -1, dy: -1)))
@@ -395,7 +410,7 @@ final class Overlay {
             var out: [CGRect] = []
             if let l = m.label { out.append(l.offsetBy(dx: m.rect.minX, dy: m.rect.minY)) }
             if m.kind == nil, !m.filled { out += Layout.trail(m.points, width: m.width) }
-            if let k = m.kind, k.points, k != .highlight { out.append(m.rect) }
+            if let k = m.kind, k.points, k != .highlight { out.append(m.reach) }
             if m.kind == .rect || m.kind == .oval, !m.text.isEmpty { out.append(m.rect) }
             return out
         }
@@ -410,9 +425,11 @@ final class Overlay {
         case .arrow:
             let tail = Arrow.ends(r, in: screen).tail
             wanted = CGPoint(x: tail.x - size.width / 2, y: tail.y < r.midY ? tail.y - size.height - 6 : tail.y + 6)
-        default: wanted = CGPoint(x: r.midX - size.width / 2, y: r.minY - 20 - size.height > screen.minY + 30 ? r.minY - 20 - size.height : r.maxY + 20)
+        default:
+            let all = m.reach, out = m.kind == .circle ? CGFloat(8) : 20
+            wanted = CGPoint(x: r.midX - size.width / 2, y: all.minY - out - size.height > screen.minY + 30 ? all.minY - out - size.height : all.maxY + out)
         }
-        let own = m.kind?.points == true ? [r.insetBy(dx: -10, dy: -10)] : []
+        let own = m.kind?.points == true ? [m.reach.insetBy(dx: m.kind == .circle ? -3 : -10, dy: m.kind == .circle ? -3 : -10)] : []
         return Layout.place(size, at: wanted, in: area, avoiding: taken(except: m.id) + own).offsetBy(dx: -r.minX, dy: -r.minY)
     }
 
@@ -825,6 +842,8 @@ final class Overlay {
         follow = nil
     }
 
+    /// Development only: anything else that has been drawn and takes up room.
+    var extent: [CGRect] { [] }
     func clearNumbers() { if !model.numbers.isEmpty { model.numbers = [] } }
     var isEmpty: Bool { model.marks.isEmpty && model.board == nil && model.pins.isEmpty }
 
@@ -917,9 +936,9 @@ final class Overlay {
             setClickable(over)
             return
         }
-        let hit = model.marks.last { !$0.hidden && $0.sketch == nil && $0.rect.insetBy(dx: -26, dy: -26).contains(p) }
+        let hit = model.marks.last { !$0.hidden && $0.sketch == nil && $0.reach.insetBy(dx: -26, dy: -26).contains(p) }
         if model.hovered != hit?.id { model.hovered = hit?.id }
-        setClickable(hit.map { Self.closeButton($0.rect).insetBy(dx: -4, dy: -4).contains(p) } ?? false)
+        setClickable(hit.map { Self.closeButton($0.reach).insetBy(dx: -4, dy: -4).contains(p) } ?? false)
     }
 
     private var closable: [(UUID, CGRect)] {
@@ -986,7 +1005,7 @@ struct OverlayView: View {
                          place: m.sketch == nil ? .screen : m.sketch == model.board?.id ? .board(dark: model.board!.dark) : .sketch, animate: animate)
             }
             ForEach(model.marks.filter { !$0.hidden && $0.sketch == nil && $0.id == model.hovered }) { m in
-                let b = local(Overlay.closeButton(m.rect))
+                let b = local(Overlay.closeButton(m.reach))
                 CloseButton(ink: Palette.ivory, hovered: true, label: "Remove drawing") { remove(m.id) }
                     .background(Color(Palette.night), in: Circle()).position(x: b.midX, y: b.midY)
             }
