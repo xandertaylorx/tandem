@@ -1,0 +1,6 @@
+*.ttf
+liquid.so
+__pycache__/
+*.mp4
+*.wav
+*.jpg
