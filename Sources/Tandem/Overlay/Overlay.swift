@@ -55,6 +55,7 @@ final class OverlayModel: ObservableObject {
     @Published var travel = 0.0
     @Published var hovered: UUID?
     @Published var bubble: Bubble?
+    @Published var splashes: [Splash] = []
     /// The display being controlled, outlined while Tandem is acting.
     @Published var working: CGRect?
 }
@@ -203,6 +204,16 @@ final class Overlay {
     /// A dark bubble unless what is behind it is dark too. Without a picture to judge by, most dark-mode screens are dark.
     func suits(dark r: CGRect, _ clutter: Clutter?) -> Bool {
         clutter.map { $0.light(r) > 0.45 } ?? (NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua)
+    }
+
+    // MARK: Drops
+
+    /// Plays something once. Nothing waits for it.
+    func play(_ kind: Splash.Kind) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let s = Splash(kind: kind)
+        model.splashes.append(s)
+        Task { try? await Task.sleep(for: .seconds(s.life + 0.1)); model.splashes.removeAll { $0.id == s.id } }
     }
 
     // MARK: Sketches
@@ -1046,6 +1057,10 @@ struct OverlayView: View {
             if let b = model.bubble, here(b.rect) {
                 BubbleView(bubble: b, hovered: model.hovered == b.id, animate: animate, close: { remove(b.id) }, moment: moment)
                     .offset(x: b.origin.x - origin.x, y: b.origin.y - origin.y).id(b.id).transition(.opacity)
+            }
+            ForEach(model.splashes) { s in
+                let r = local(s.area)
+                SplashView(splash: s, animate: animate).offset(x: r.minX, y: r.minY)
             }
             if let p = model.pointer {
                 let q = local(p)

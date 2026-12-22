@@ -22,6 +22,8 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
     /// Brought up by the talk key, so it leaves again afterwards.
     private var summoned = false
     private var spoke = false
+    /// When something said was last taken.
+    @Published private(set) var taken: Date?
     private var settling: Task<Void, Never>?
     private var watching: Set<AnyCancellable> = []
     let agent: Agent
@@ -73,7 +75,7 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         agent.speak = { [weak self] text in if self?.settings.speak == true { self?.voice.say(text) } }
         agent.onHide = { [weak self] in self?.hide() }
         agent.onStop = { [weak voice] in voice?.stop(); voice?.hush() }
-        voice.onUtterance = { [weak self] heard in self?.spoke = true; self?.agent.submit(heard) }
+        voice.onUtterance = { [weak self] heard in self?.spoke = true; self?.agent.submit(heard); self?.burst() }
         voice.names = { [weak agent] in await agent?.names() ?? [] }
         // Published values change just after these run.
         settings.$talkKey.map { _ in () }.merge(with: settings.$choosingTalkKey.map { _ in () }).receive(on: DispatchQueue.main)
@@ -99,6 +101,13 @@ final class PanelController: NSObject, NSWindowDelegate, ObservableObject {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             MainActor.assumeIsolated { self?.handle(e) ?? false } ? nil : e
         }
+    }
+
+    /// The drop that was listening bursts once what was said has been taken.
+    private func burst() {
+        guard compact, panel.isVisible, let f = agent.overlay.panelFrame() else { return }
+        taken = Date()
+        agent.overlay.play(.heard(CGPoint(x: f.midX, y: f.midY), PanelView.blobRadius))
     }
 
     /// A bubble while listening or carrying out something that was said, then back to how it was.
@@ -371,6 +380,7 @@ struct PanelView: View {
     @State private var menuAnchor = ScreenAnchor.Holder()
 
     static let bubbleWidth: CGFloat = 76
+    static let blobRadius: CGFloat = 30
     static let handleWidth: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -384,8 +394,8 @@ struct PanelView: View {
             if away { handle } else if small { bubble } else { full.frame(width: 380).transition(.opacity) }
         }
         .background(shape.fill(Look.surface).shadow(color: .black.opacity(0.06), radius: 1, y: 0.5)
-            .shadow(color: .black.opacity(small || away ? 0.16 : 0.13), radius: away ? 2 : small ? 9 : 15, y: away ? 1 : small ? 3 : 5))
-        .overlay(shape.strokeBorder(Look.line))
+            .shadow(color: .black.opacity(away ? 0.16 : 0.13), radius: away ? 2 : 15, y: away ? 1 : 5).opacity(small ? 0 : 1))
+        .overlay(shape.strokeBorder(Look.line).opacity(small ? 0 : 1))
         .clipShape(shape.inset(by: -20))
         .animation(still ? nil : .spring(duration: 0.42, bounce: 0.28), value: small)
         .animation(still ? nil : .spring(duration: 0.4, bounce: 0.24), value: away)
@@ -412,11 +422,9 @@ struct PanelView: View {
     /// Only shows that it is listening, or working. Click it for the full panel.
     private var bubble: some View {
         Button(action: controller.expand) {
-            HStack(spacing: 7) {
-                TandemMark(phase: agent.phase)
-                VoiceBars(level: voice.listening ? voice.level : 0, on: voice.listening)
-            }
-            .frame(width: Self.bubbleWidth, height: 36).contentShape(Capsule())
+            VoiceBlob(level: voice.level, listening: voice.listening, busy: !voice.listening && [.thinking, .acting, .watching].contains(agent.phase),
+                      faded: agent.phase == .paused || agent.phase == .suspended, radius: Self.blobRadius, taken: controller.taken)
+                .frame(width: Self.bubbleWidth, height: Self.bubbleWidth).contentShape(Circle())
         }
         .buttonStyle(.plain).transition(.opacity)
         .help(voice.listening ? "Listening. Click to stop." : "Working. Click for the panel.")
@@ -546,23 +554,6 @@ struct PanelView: View {
             }
         }
         .padding(.leading, 44).padding(.trailing, 20).padding(.bottom, 18)
-    }
-}
-
-/// Five bars that move with your voice, and rest as dots.
-struct VoiceBars: View {
-    let level: Float
-    let on: Bool
-    private static let shape: [CGFloat] = [0.5, 0.8, 1, 0.7, 0.45]
-    var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(0..<5, id: \.self) { i in
-                Capsule().fill(on ? Look.accent : Look.quiet).opacity(on ? 1 : 0.5)
-                    .frame(width: 3, height: 3 + 15 * CGFloat(min(level * 1.6, 1)) * Self.shape[i])
-                    .animation(.easeOut(duration: 0.09 + Double(i % 3) * 0.03), value: level)
-            }
-        }
-        .frame(height: 18).accessibilityHidden(true)
     }
 }
 

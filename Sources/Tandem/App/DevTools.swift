@@ -21,10 +21,10 @@ import TandemCore
 ///   --ui-shots <folder> [--panel-only]  save pictures of the panel in each state, and of Settings, in light and dark
 @MainActor
 enum DevTools {
-    /// Pictures side by side, four to a row.
-    static func sheet(_ shots: [CGImage]) -> CGImage? {
+    /// Pictures side by side.
+    static func sheet(_ shots: [CGImage], across n: Int? = nil) -> CGImage? {
         guard shots.count > 1, let f = shots.first else { return shots.first }
-        let across = min(shots.count, f.width > f.height * 2 ? 2 : 4), rows = (shots.count + across - 1) / across, w = f.width, h = f.height
+        let across = n ?? min(shots.count, f.width > f.height * 2 ? 2 : 4), rows = (shots.count + across - 1) / across, w = f.width, h = f.height
         let c = CGContext(data: nil, width: w * across, height: h * rows, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         for (i, s) in shots.enumerated() { c?.draw(s, in: CGRect(x: i % across * w, y: (rows - 1 - i / across) * h, width: w, height: h)) }
         return c?.makeImage()
@@ -330,6 +330,32 @@ enum DevTools {
                 for f in args.dropFirst() { print("-", (f as NSString).lastPathComponent); await v.rehearse(URL(fileURLWithPath: f)) }
                 exit(0)
             }
+        case "--wet-shots":
+            // Strips of anything that moves, at fixed moments, on white, black and a picture: <folder> <picture> [name]
+            guard let dir = value(1), let photo = value(2).flatMap({ NSImage(contentsOfFile: $0) }) else { return false }
+            func strip(_ name: String, _ size: CGSize, _ moments: [Double], @ViewBuilder _ view: (Double) -> some View) {
+                if let only = value(3), only != name { return }
+                var shots: [CGImage] = []
+                for back in 0..<3 {
+                    for m in moments {
+                        let r = ImageRenderer(content: ZStack {
+                            if back == 2 { Image(nsImage: photo).resizable().scaledToFill() } else { back == 0 ? Color.white : Color.black }
+                            view(m).environment(\.moment, m)
+                        }.frame(width: size.width, height: size.height).clipped())
+                        r.scale = 2
+                        if let i = r.cgImage { shots.append(i) }
+                    }
+                }
+                guard let image = Self.sheet(shots, across: moments.count) else { return }
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+            }
+            strip("voice-quiet", CGSize(width: 160, height: 150), [0.08, 0.2, 0.35, 0.6, 1.4, 2.4]) { _ in VoiceBlob(level: 0) }
+            strip("voice-loud", CGSize(width: 160, height: 150), [1, 1.08, 1.16, 1.24, 1.32, 1.4]) { m in VoiceBlob(level: 0.35 + 0.25 * Float(sin(m * 19))) }
+            strip("voice-burst", CGSize(width: 290, height: 230), [0.03, 0.1, 0.2, 0.35, 0.55, 0.75]) { _ in
+                let s = Splash(kind: .heard(CGPoint(x: 0, y: 0), 30))
+                SplashView(splash: s, animate: true)
+            }
+            exit(0)
         case "--ui-shots":
             guard let dir = value(1) else { return false }
             Task {
